@@ -60,7 +60,7 @@ internal data class UploaderIdentity(
             return when {
                 trimmed.startsWith("@") && trimmed.length > 1 ->
                     UploaderIdentity(handle = trimmed.substring(1).lowercase())
-                isYouTubeChannelId(trimmed) ->
+                AiMusicFilter.isYouTubeChannelId(trimmed) ->
                     UploaderIdentity(channelId = trimmed)
                 else -> EMPTY
             }
@@ -227,7 +227,7 @@ object AiMusicFilter {
 
     private suspend fun resolveVideoIds(videoIds: Collection<String>) = withContext(Dispatchers.IO) {
         ensureListLoaded()
-        val unknown = videoIds.filter { isLikelyYouTubeVideoId(it) && it !in uploaderCache }.distinct()
+        val unknown = videoIds.filter { isLikelyYouTubeVideoId(it) && !uploaderCache.containsKey(it) }.distinct()
         if (unknown.isEmpty()) {
             recomputeFlagged()
             return@withContext
