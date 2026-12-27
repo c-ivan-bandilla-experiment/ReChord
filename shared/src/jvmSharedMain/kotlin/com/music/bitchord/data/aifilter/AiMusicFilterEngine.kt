@@ -204,6 +204,7 @@ object AiMusicFilter {
         videoIds: Collection<String>,
         channelIdsByVideo: Map<String, List<String>> = emptyMap(),
     ) {
+        if (!enabled.value) return
         channelIdsByVideo.forEach { (vid, chs) ->
             val valid = chs.filter(::isYouTubeChannelId)
             if (valid.isNotEmpty()) knownChannelIds[vid] = valid

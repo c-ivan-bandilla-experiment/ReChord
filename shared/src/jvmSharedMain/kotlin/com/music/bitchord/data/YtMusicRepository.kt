@@ -486,12 +486,13 @@ object YtMusicRepository {
         call("typeahead:$input") {
             val cards = InnertubeParser.parseSearchSuggestionEntities(Innertube.searchSuggestions(input))
                 .distinctBy { it.identityKey() }
+                .filterAiResults()
             if (cards.isNotEmpty()) return@call SearchPage(cards, continuation = null)
             InnertubeParser.parseSearchPage(
                 Innertube.searchTypeahead(input),
                 includeVideos = false,
             ).let { page ->
-                SearchPage(page.rows.distinctBy { it.identityKey() }, page.continuation)
+                SearchPage(page.rows.distinctBy { it.identityKey() }.filterAiResults(), page.continuation)
             }
         }
 

@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -148,6 +149,26 @@ internal class SearchViewModelDelegate(
         startSearchPipeline()
         startSuggestPipeline()
         startTypeaheadMediaPipeline()
+        startAiFilterInvalidationPipeline()
+    }
+
+    private fun startAiFilterInvalidationPipeline() = scope.launch {
+        kotlinx.coroutines.flow.combine(
+            AppSettings.filterAiMusic,
+            AppSettings.aiFilterAllowlist,
+        ) { enabled, allowlist -> enabled to allowlist }
+            .drop(1)
+            .collect {
+                searchCache.evictAll()
+                _typeaheadResults.value = emptyList()
+                val activeQuery = _query.value.trim()
+                if (activeQuery.isNotEmpty()) {
+                    val id = newestRequestId.incrementAndGet()
+                    searchSession = null
+                    _searchLoadingMore.value = false
+                    searchRequests.tryEmit(SearchRequest(activeQuery, _filter.value, id, refresh = true))
+                }
+            }
     }
 
     fun clearLibrarySongs() {

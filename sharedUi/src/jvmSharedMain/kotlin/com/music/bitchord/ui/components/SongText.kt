@@ -66,13 +66,14 @@ fun ExplicitSongTitle(
     badgeColor: Color = color,
     fadeOverflow: Boolean = false,
 ) {
+    val aiFilterEnabled by com.music.bitchord.data.aifilter.AiMusicFilter.enabled.collectAsState()
     val flaggedAi by com.music.bitchord.data.aifilter.AiMusicFilter.flaggedVideoIds.collectAsState()
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
         if (song.isExplicit == true) {
             ExplicitBadge(badgeColor)
             Spacer(Modifier.width(6.dp))
         }
-        if (song.videoId in flaggedAi) {
+        if (aiFilterEnabled && song.videoId in flaggedAi) {
             AiBadge(badgeColor)
             Spacer(Modifier.width(6.dp))
         }

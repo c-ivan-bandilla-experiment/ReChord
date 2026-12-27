@@ -256,8 +256,9 @@ fun SongActionsMenu(
         fun startsGroup(): Boolean = drawnAny.also { drawnAny = true }
         val canRate = mutationTarget != TrackMutationTarget.NONE
         val shareAction = onShare?.takeIf { song.hasYouTubeIdentity() && song.localUri == null }
+        val aiFilterEnabled by com.music.bitchord.data.aifilter.AiMusicFilter.enabled.collectAsStateWithLifecycle()
         val flaggedAi by com.music.bitchord.data.aifilter.AiMusicFilter.flaggedVideoIds.collectAsStateWithLifecycle()
-        if (song.videoId in flaggedAi) {
+        if (aiFilterEnabled && song.videoId in flaggedAi) {
             if (startsGroup()) IosMenuSeparator()
             ActionRow(
                 icon = SfIcons.Check,
