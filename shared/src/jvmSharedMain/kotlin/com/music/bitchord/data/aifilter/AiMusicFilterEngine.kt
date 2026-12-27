@@ -29,9 +29,15 @@ import java.net.URLDecoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
-/** Parsed AiSList index supporting both YouTube `@handles` and `UC...` channel IDs. */
+/**
+ * Parsed AiSList index supporting:
+ * - exact YouTube `@handles` (lowercased),
+ * - compact `@handles` (punctuation/hyphens/underscores stripped, for artist-name & Topic-channel matching),
+ * - `UC...` channel IDs.
+ */
 internal data class AiBlocklistIndex(
     val handles: Set<String> = emptySet(),
+    val compactHandles: Set<String> = emptySet(),
     val channelIds: Set<String> = emptySet(),
 ) {
     val isEmpty: Boolean get() = handles.isEmpty() && channelIds.isEmpty()
@@ -72,9 +78,10 @@ internal data class UploaderIdentity(
  * Clean-room AI music filter engine for ReChord.
  *
  * Combines:
- * 1. Dual-key matching (`@handle` and `UC...` channel IDs) against the public AiSList dataset
- *    (CC BY-NC 4.0), allowing instant zero-network matches when `Song.artistId` / `artists[].browseId`
- *    is already listed, plus lightweight YouTube oEmbed lookup for `@handle` resolution.
+ * 1. Dual-key matching (`@handle`, compact artist/handle matching, and `UC...` channel IDs)
+ *    against the public AiSList dataset (CC BY-NC 4.0), enabling instant zero-network matches
+ *    for Artist cards, Topic-channel songs, and `UC...` IDs, plus lightweight YouTube oEmbed
+ *    lookup for `@handle` resolution.
  * 2. Personal "Not AI" allowlist overrides so listeners can immediately un-hide and un-badge
  *    false positives without disabling the filter.
  */
@@ -122,6 +129,9 @@ object AiMusicFilter {
     /** Cached videoId -> known `UC...` channel IDs lifted from Song metadata. */
     private val knownChannelIds = ConcurrentHashMap<String, List<String>>()
 
+    /** Cached videoId -> compact artist keys (`>= 5` alphanumeric chars) lifted from Song metadata. */
+    private val knownArtistKeys = ConcurrentHashMap<String, List<String>>()
+
     private val cacheDir: File?
         get() = LyricsTranslation.cacheDir?.let { File(it, CACHE_DIR_NAME) }
 
@@ -135,14 +145,20 @@ object AiMusicFilter {
     }
 
     /**
-     * Returns the best allowlist keys for [videoId] (its resolved `@handle` / `UC...` channel IDs,
-     * falling back to `video:<videoId>` if no channel identity is known yet).
+     * Returns the best allowlist keys for [videoId] (its resolved `@handle`, `UC...` channel IDs,
+     * and compact artist keys, falling back to `video:<videoId>` if none are known).
      */
-    fun allowKeysFor(videoId: String, channelIds: Collection<String> = emptyList()): Set<String> {
+    fun allowKeysFor(
+        videoId: String,
+        channelIds: Collection<String> = emptyList(),
+        artistNames: Collection<String> = emptyList(),
+    ): Set<String> {
         val keys = LinkedHashSet<String>()
         uploaderCache[videoId]?.toStorageKey()?.takeIf { it.isNotEmpty() }?.let { keys += it }
         channelIds.filter(::isYouTubeChannelId).forEach { keys += it }
         knownChannelIds[videoId]?.filter(::isYouTubeChannelId)?.forEach { keys += it }
+        extractCompactArtistKeys(artistNames).forEach { keys += "@$it" }
+        knownArtistKeys[videoId]?.forEach { keys += "@$it" }
         if (keys.isEmpty() && isLikelyYouTubeVideoId(videoId)) {
             keys += "$VIDEO_KEY_PREFIX$videoId"
         }
@@ -157,6 +173,7 @@ object AiMusicFilter {
     /** Clears in-memory lookup caches on low-memory callbacks without deleting disk state. */
     fun trimMemory() {
         knownChannelIds.clear()
+        knownArtistKeys.clear()
         if (uploaderCache.size > MAX_MEMORY_UPLOADERS) {
             uploaderCache.clear()
             lastListCheckMs = 0L
@@ -166,26 +183,28 @@ object AiMusicFilter {
     /**
      * Filters [items] when [enabled] is true.
      *
-     * 1. Checks `channelIdsOf(item)` immediately (zero network).
-     * 2. Looks up remaining unknown valid YouTube video IDs via oEmbed up to [waitMs].
-     * 3. Fails open on timeout/offline/non-YouTube IDs so valid music is never silently dropped.
+     * 1. Ensures the blocklist is loaded (retrying automatically if a previous fetch failed).
+     * 2. Checks `channelIdsOf(item)` and compact `artistNamesOf(item)` immediately (zero network).
+     * 3. Looks up remaining unknown valid YouTube video IDs via oEmbed up to [waitMs].
+     * 4. Fails open on timeout/offline/non-YouTube IDs so valid music is never silently dropped.
      */
     suspend fun <T> filterList(
         items: List<T>,
         waitMs: Long = FILTER_WAIT_MS,
         videoIdOf: (T) -> String?,
         channelIdsOf: (T) -> List<String> = { emptyList() },
+        artistNamesOf: (T) -> List<String> = { emptyList() },
     ): List<T> {
         if (!enabled.value || items.isEmpty()) return items
-        recordChannelIds(items, videoIdOf, channelIdsOf)
+        recordMetadata(items, videoIdOf, channelIdsOf, artistNamesOf)
 
         val validIds = items.mapNotNull(videoIdOf).filter(::isLikelyYouTubeVideoId).distinct()
-        if (validIds.isNotEmpty()) {
-            if (waitMs > 0L) {
-                withTimeoutOrNull(waitMs) { resolveVideoIds(validIds) }
-            } else {
-                prefetchBadges(validIds)
+        if (waitMs > 0L) {
+            withTimeoutOrNull(waitMs) {
+                if (validIds.isNotEmpty()) resolveVideoIds(validIds) else ensureListLoaded()
             }
+        } else {
+            if (validIds.isNotEmpty()) prefetchBadges(validIds)
         }
         recomputeFlagged()
 
@@ -195,7 +214,8 @@ object AiMusicFilter {
         return items.filter { item ->
             val vid = videoIdOf(item)
             val channels = channelIdsOf(item).filter(::isYouTubeChannelId)
-            !isItemBlocked(vid, channels, currentIndex, allow, flagged)
+            val artistKeys = extractCompactArtistKeys(artistNamesOf(item))
+            !isItemBlocked(vid, channels, artistKeys, currentIndex, allow, flagged)
         }
     }
 
@@ -203,25 +223,34 @@ object AiMusicFilter {
     fun prefetchBadges(
         videoIds: Collection<String>,
         channelIdsByVideo: Map<String, List<String>> = emptyMap(),
+        artistNamesByVideo: Map<String, List<String>> = emptyMap(),
     ) {
+        if (!enabled.value) return
         channelIdsByVideo.forEach { (vid, chs) ->
             val valid = chs.filter(::isYouTubeChannelId)
             if (valid.isNotEmpty()) knownChannelIds[vid] = valid
+        }
+        artistNamesByVideo.forEach { (vid, names) ->
+            val keys = extractCompactArtistKeys(names)
+            if (keys.isNotEmpty()) knownArtistKeys[vid] = keys
         }
         val validIds = videoIds.filter(::isLikelyYouTubeVideoId).distinct()
         if (validIds.isEmpty()) return
         scope.launch { runCatching { resolveVideoIds(validIds) } }
     }
 
-    private fun <T> recordChannelIds(
+    private fun <T> recordMetadata(
         items: List<T>,
         videoIdOf: (T) -> String?,
         channelIdsOf: (T) -> List<String>,
+        artistNamesOf: (T) -> List<String>,
     ) {
         items.forEach { item ->
             val vid = videoIdOf(item) ?: return@forEach
-            val valid = channelIdsOf(item).filter(::isYouTubeChannelId)
-            if (valid.isNotEmpty()) knownChannelIds[vid] = valid
+            val validChannels = channelIdsOf(item).filter(::isYouTubeChannelId)
+            if (validChannels.isNotEmpty()) knownChannelIds[vid] = validChannels
+            val artistKeys = extractCompactArtistKeys(artistNamesOf(item))
+            if (artistKeys.isNotEmpty()) knownArtistKeys[vid] = artistKeys
         }
     }
 
@@ -252,6 +281,7 @@ object AiMusicFilter {
     internal fun isItemBlocked(
         videoId: String?,
         channelIds: List<String>,
+        artistKeys: List<String> = emptyList(),
         blocklist: AiBlocklistIndex,
         allowlist: Set<String>,
         flagged: Set<String>,
@@ -265,9 +295,11 @@ object AiMusicFilter {
             if (identity.channelId.isNotEmpty() && identity.channelId in allowlist) return false
         }
         if (channelIds.any { it in allowlist }) return false
+        if (artistKeys.any { "@$it" in allowlist }) return false
 
         if (videoId != null && videoId in flagged) return true
         if (channelIds.any { it in blocklist.channelIds }) return true
+        if (artistKeys.any { it in blocklist.handles || it in blocklist.compactHandles }) return true
         if (identity != null) {
             if (identity.handle.isNotEmpty() && identity.handle in blocklist.handles) return true
             if (identity.channelId.isNotEmpty() && identity.channelId in blocklist.channelIds) return true
@@ -297,6 +329,11 @@ object AiMusicFilter {
             if (channels.any { it in allow }) continue
             if (channels.any { it in currentIndex.channelIds }) result += vid
         }
+        for ((vid, keys) in knownArtistKeys) {
+            if ("$VIDEO_KEY_PREFIX$vid" in allow) continue
+            if (keys.any { "@$it" in allow }) continue
+            if (keys.any { it in currentIndex.handles || it in currentIndex.compactHandles }) result += vid
+        }
         _flaggedVideoIds.value = result
     }
 
@@ -304,7 +341,7 @@ object AiMusicFilter {
 
     private suspend fun ensureListLoaded() = listMutex.withLock {
         val now = System.currentTimeMillis()
-        if (lastListCheckMs != 0L && now - lastListCheckMs < LIST_TTL_MS) return@withLock
+        if (!index.isEmpty && lastListCheckMs != 0L && now - lastListCheckMs < LIST_TTL_MS) return@withLock
         if (lastListCheckMs == 0L) loadUploaderCacheFromDisk()
 
         val dir = cacheDir
@@ -331,7 +368,7 @@ object AiMusicFilter {
                     etagFile?.let { runCatching { it.setLastModified(now) } }
                     savedText
                 }
-                FetchResult.Failed -> savedText // Offline or error: keep saved copy, retry later.
+                FetchResult.Failed -> savedText // Offline or error: keep saved copy, retry next time.
             }
         }
 
@@ -341,8 +378,10 @@ object AiMusicFilter {
                 index = parseAiBlocklist(resolvedText)
                 listSourceHash = hash
             }
+            // Only stamp lastListCheckMs when we actually have a loaded blocklist;
+            // a failed first download must retry on the next call instead of locking empty for 24h.
+            if (!index.isEmpty) lastListCheckMs = now
         }
-        lastListCheckMs = now
         recomputeFlagged()
     }
 
@@ -441,18 +480,46 @@ object AiMusicFilter {
     /** Parses AiSList text containing `@handle` and/or `UC...` channel ID entries. */
     internal fun parseAiBlocklist(raw: String): AiBlocklistIndex {
         val handles = HashSet<String>()
+        val compactHandles = HashSet<String>()
         val channelIds = HashSet<String>()
         raw.lineSequence().forEach { line ->
             val token = line.trim()
             if (token.isEmpty() || token.startsWith("!") || token.startsWith("#")) return@forEach
             when {
-                token.startsWith("@") && token.length > 1 ->
-                    handles += token.substring(1).lowercase()
+                token.startsWith("@") && token.length > 1 -> {
+                    val h = token.substring(1).lowercase()
+                    handles += h
+                    val compact = compactHandleKey(h)
+                    if (compact.length >= MIN_COMPACT_NAME_LEN) compactHandles += compact
+                }
                 isYouTubeChannelId(token) ->
                     channelIds += token
             }
         }
-        return AiBlocklistIndex(handles = handles, channelIds = channelIds)
+        return AiBlocklistIndex(
+            handles = handles,
+            compactHandles = compactHandles,
+            channelIds = channelIds,
+        )
+    }
+
+    /** Strips spaces and punctuation, lowercasing to match handle-style identifiers. */
+    internal fun compactHandleKey(raw: String): String =
+        buildString(raw.length) {
+            raw.forEach { ch -> if (ch.isLetterOrDigit()) append(ch.lowercaseChar()) }
+        }
+
+    /** Splits multi-part subtitles (`"Artist • 50K plays"`) and returns compact keys `>= 5` chars. */
+    internal fun extractCompactArtistKeys(names: Collection<String>): List<String> {
+        if (names.isEmpty()) return emptyList()
+        val out = ArrayList<String>(names.size)
+        names.forEach { raw ->
+            raw.split('•', '·', '|').forEach { part ->
+                val compact = compactHandleKey(part)
+                if (compact.length >= MIN_COMPACT_NAME_LEN) out += compact
+            }
+        }
+        return out
     }
 
     /** Extracts `@handle` or `/channel/UC...` from a YouTube oEmbed `author_url`. */
@@ -501,10 +568,11 @@ object AiMusicFilter {
     private const val ETAG_FILE_NAME = "blocklist.etag"
     private const val UPLOADERS_FILE_NAME = "uploader_cache.tsv"
     private const val VIDEO_KEY_PREFIX = "video:"
+    private const val MIN_COMPACT_NAME_LEN = 5
     private const val LIST_TTL_MS = 24L * 60 * 60 * 1000
-    private const val LIST_TIMEOUT_MS = 60_000L
+    private const val LIST_TIMEOUT_MS = 120_000L
     private const val OEMBED_TIMEOUT_MS = 10_000L
-    private const val FILTER_WAIT_MS = 4_000L
+    private const val FILTER_WAIT_MS = 6_000L
     private const val OEMBED_CONCURRENCY = 8
     private const val MAX_LIST_CHARS = 5_000_000
     private const val MAX_DISK_UPLOADERS = 5_000

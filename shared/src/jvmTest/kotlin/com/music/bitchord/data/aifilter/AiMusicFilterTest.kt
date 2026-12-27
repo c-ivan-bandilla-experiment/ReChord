@@ -9,19 +9,20 @@ import org.junit.Test
 class AiMusicFilterTest {
 
     @Test
-    fun parseAiBlocklist_extractsHandlesAndChannelIdsAndSkipsComments() {
+    fun parseAiBlocklist_extractsHandlesCompactHandlesAndChannelIds() {
         val raw = """
             ! AiSList header comment
             # Another comment
             @SlopChannel
-            @Mixed_Case.AI
+            @Mixed_Case-AI
             UC1234567890abcdefghijkl
             not-a-valid-entry
             @
         """.trimIndent()
 
         val parsed = AiMusicFilter.parseAiBlocklist(raw)
-        assertEquals(setOf("slopchannel", "mixed_case.ai"), parsed.handles)
+        assertEquals(setOf("slopchannel", "mixed_case-ai"), parsed.handles)
+        assertEquals(setOf("slopchannel", "mixedcaseai"), parsed.compactHandles)
         assertEquals(setOf("UC1234567890abcdefghijkl"), parsed.channelIds)
         assertEquals(3, parsed.totalCount)
     }
@@ -52,9 +53,9 @@ class AiMusicFilterTest {
     fun dualKeyMatching_andAllowlistOverride() {
         val blocklist = AiBlocklistIndex(
             handles = setOf("aiband"),
+            compactHandles = setOf("aiband"),
             channelIds = setOf("UC1234567890abcdefghijkl"),
         )
-        // Blocked by UC channel ID with zero network lookup
         assertTrue(
             AiMusicFilter.isItemBlocked(
                 videoId = "dQw4w9WgXcQ",
@@ -64,7 +65,6 @@ class AiMusicFilterTest {
                 flagged = emptySet(),
             ),
         )
-        // Personal allowlist overrides community blocklist
         assertFalse(
             AiMusicFilter.isItemBlocked(
                 videoId = "dQw4w9WgXcQ",
@@ -72,6 +72,61 @@ class AiMusicFilterTest {
                 blocklist = blocklist,
                 allowlist = setOf("UC1234567890abcdefghijkl"),
                 flagged = setOf("dQw4w9WgXcQ"),
+            ),
+        )
+    }
+
+    @Test
+    fun compactArtistNameMatching_catchesArtistCardsBulletSubtitlesAndRespectsShortNamesAndAllowlist() {
+        val blocklist = AiMusicFilter.parseAiBlocklist(
+            """
+            @skateavenueph
+            @Any_AI-Band
+            @sia
+            """.trimIndent(),
+        )
+        // Artist card with no videoId matches via compact artist name
+        assertTrue(
+            AiMusicFilter.isItemBlocked(
+                videoId = null,
+                channelIds = emptyList(),
+                artistKeys = AiMusicFilter.extractCompactArtistKeys(listOf("Skate Avenue PH")),
+                blocklist = blocklist,
+                allowlist = emptySet(),
+                flagged = emptySet(),
+            ),
+        )
+        // Hyphenated/underscored handle matches spaced artist name in bullet-separated subtitle
+        assertTrue(
+            AiMusicFilter.isItemBlocked(
+                videoId = null,
+                channelIds = emptyList(),
+                artistKeys = AiMusicFilter.extractCompactArtistKeys(listOf("Any AI Band • 50K plays")),
+                blocklist = blocklist,
+                allowlist = emptySet(),
+                flagged = emptySet(),
+            ),
+        )
+        // Short names (< 5 chars) never match by artist name
+        assertFalse(
+            AiMusicFilter.isItemBlocked(
+                videoId = null,
+                channelIds = emptyList(),
+                artistKeys = AiMusicFilter.extractCompactArtistKeys(listOf("Sia")),
+                blocklist = blocklist,
+                allowlist = emptySet(),
+                flagged = emptySet(),
+            ),
+        )
+        // Personal allowlist overrides artist-name match
+        assertFalse(
+            AiMusicFilter.isItemBlocked(
+                videoId = null,
+                channelIds = emptyList(),
+                artistKeys = AiMusicFilter.extractCompactArtistKeys(listOf("Skate Avenue PH")),
+                blocklist = blocklist,
+                allowlist = setOf("@skateavenueph"),
+                flagged = emptySet(),
             ),
         )
     }

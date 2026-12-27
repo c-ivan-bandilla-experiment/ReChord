@@ -756,11 +756,17 @@ object YtMusicRepository {
         artists.forEach { ref -> ref.browseId?.let { add(it) } }
     }
 
+    private fun Song.artistNames(): List<String> = buildList {
+        if (artist.isNotBlank()) add(artist)
+        artists.forEach { ref -> if (ref.name.isNotBlank()) add(ref.name) }
+    }
+
     private suspend fun List<Song>.filterAiSongs(): List<Song> =
         AiMusicFilter.filterList(
             items = this,
             videoIdOf = { it.videoId },
             channelIdsOf = { it.channelIds() },
+            artistNamesOf = { it.artistNames() },
         )
 
     private suspend fun List<SearchResult>.filterAiResults(): List<SearchResult> =
@@ -780,6 +786,13 @@ object YtMusicRepository {
                     is SearchResult.Browse -> listOf(row.item.browseId)
                 }
             },
+            artistNamesOf = { row ->
+                when (row) {
+                    is SearchResult.TopTrack -> row.song.artistNames()
+                    is SearchResult.Track -> row.song.artistNames()
+                    is SearchResult.Browse -> listOf(row.item.title, row.item.subtitle)
+                }
+            },
         )
 
     private suspend fun List<HomeShelf>.filterAiShelves(): List<HomeShelf> {
@@ -789,6 +802,7 @@ object YtMusicRepository {
             items = allItems,
             videoIdOf = { it.videoId },
             channelIdsOf = { listOfNotNull(it.browseId) },
+            artistNamesOf = { listOf(it.title, it.subtitle) },
         ).toHashSet()
         return mapNotNull { shelf ->
             val filtered = shelf.items.filter { it in keptSet }
@@ -979,6 +993,7 @@ object YtMusicRepository {
         AiMusicFilter.prefetchBadges(
             videoIds = songs.map { it.videoId },
             channelIdsByVideo = songs.associate { it.videoId to it.channelIds() },
+            artistNamesByVideo = songs.associate { it.videoId to it.artistNames() },
         )
     }
 

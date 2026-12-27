@@ -268,7 +268,11 @@ fun SongActionsMenu(
                         song.artistId?.let { add(it) }
                         song.artists.forEach { ref -> ref.browseId?.let { add(it) } }
                     }
-                    val keys = com.music.bitchord.data.aifilter.AiMusicFilter.allowKeysFor(song.videoId, channels)
+                    val artistNames = buildList {
+                        if (song.artist.isNotBlank()) add(song.artist)
+                        song.artists.forEach { ref -> if (ref.name.isNotBlank()) add(ref.name) }
+                    }
+                    val keys = com.music.bitchord.data.aifilter.AiMusicFilter.allowKeysFor(song.videoId, channels, artistNames)
                     com.music.bitchord.data.settings.AppSettings.allowAiKeys(keys)
                 },
             )
