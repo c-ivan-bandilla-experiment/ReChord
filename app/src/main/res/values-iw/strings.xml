@@ -2312,4 +2312,9 @@
     <string name="local_duplicates_confirm_delete_count">אשר מחיקה (%1$d)</string>
     <string name="retrying_match">מחפש התאמה…</string>
     <string name="match_retry_not_found">עדיין לא זמין ב-YouTube Music</string>
+    <string name="filter_ai_music">סינון מוזיקת AI</string>
+    <string name="filter_ai_music_subtitle">הסתרת שירי YouTube שנוצרו ב-AI מדף הבית, החיפוש והרדיו</string>
+    <string name="ai_filter_clear_allowlist">איפוס רשימת ההיתרים של מסנן ה-AI</string>
+    <string name="ai_filter_allowlist_count">%1$d מותרים</string>
+    <string name="ai_filter_mark_not_ai">לא AI (אפשר אמן)</string>
 </resources>

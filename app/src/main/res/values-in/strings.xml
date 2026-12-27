@@ -2274,4 +2274,9 @@
     <string name="local_duplicates_confirm_delete_count">Konfirmasi hapus (%1$d)</string>
     <string name="retrying_match">Mencari kecocokan…</string>
     <string name="match_retry_not_found">Masih tidak tersedia di YouTube Music</string>
+    <string name="filter_ai_music">Filter musik AI</string>
+    <string name="filter_ai_music_subtitle">Sembunyikan lagu YouTube buatan AI dari Beranda, Pencarian, dan Radio</string>
+    <string name="ai_filter_clear_allowlist">Reset daftar izin filter AI</string>
+    <string name="ai_filter_allowlist_count">%1$d diizinkan</string>
+    <string name="ai_filter_mark_not_ai">Bukan AI (Izinkan artis)</string>
 </resources>

@@ -2214,4 +2214,9 @@
     <string name="local_duplicates_confirm_delete_count">Xác nhận xóa (%1$d)</string>
     <string name="retrying_match">Đang tìm bản khớp…</string>
     <string name="match_retry_not_found">Vẫn chưa có trên YouTube Music</string>
+    <string name="filter_ai_music">Lọc nhạc AI</string>
+    <string name="filter_ai_music_subtitle">Ẩn bài hát YouTube do AI tạo khỏi Trang chủ, Tìm kiếm và Radio</string>
+    <string name="ai_filter_clear_allowlist">Đặt lại danh sách cho phép bộ lọc AI</string>
+    <string name="ai_filter_allowlist_count">Đã cho phép %1$d</string>
+    <string name="ai_filter_mark_not_ai">Không phải AI (Cho phép nghệ sĩ)</string>
 </resources>

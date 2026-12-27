@@ -2280,4 +2280,9 @@
     <string name="local_duplicates_confirm_delete_count">ยืนยันการลบ (%1$d)</string>
     <string name="retrying_match">กำลังค้นหาเพลงที่ตรงกัน…</string>
     <string name="match_retry_not_found">ยังไม่พร้อมใช้งานบน YouTube Music</string>
+    <string name="filter_ai_music">กรองเพลง AI</string>
+    <string name="filter_ai_music_subtitle">ซ่อนเพลง YouTube ที่สร้างโดย AI จากหน้าแรก ค้นหา และวิทยุ</string>
+    <string name="ai_filter_clear_allowlist">รีเซ็ตรายการอนุญาตตัวกรอง AI</string>
+    <string name="ai_filter_allowlist_count">อนุญาตแล้ว %1$d รายการ</string>
+    <string name="ai_filter_mark_not_ai">ไม่ใช่ AI (อนุญาตศิลปิน)</string>
 </resources>

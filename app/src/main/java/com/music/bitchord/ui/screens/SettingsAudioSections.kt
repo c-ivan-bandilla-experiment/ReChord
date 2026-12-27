@@ -1372,6 +1372,34 @@ internal fun SettingsContentPreferencesSection(
             if (showBlockedArtists) {
                 BlockedArtistsDialog(onDismiss = { showBlockedArtists = false })
             }
+            val filterAiMusic by AppSettings.filterAiMusic.collectAsStateWithLifecycle()
+            val aiAllowlist by AppSettings.aiFilterAllowlist.collectAsStateWithLifecycle()
+            val filterAiTitle = stringResource(R.string.filter_ai_music)
+            row(filterAiTitle, "ai", "filter", "slop", "hide", "generated", "music", "block") {
+                SettingsRow(
+                    icon = SfIcons.VisibilityOff,
+                    title = filterAiTitle,
+                    subtitle = stringResource(R.string.filter_ai_music_subtitle),
+                    trailing = {
+                        SettingsSwitch(
+                            checked = filterAiMusic,
+                            onCheckedChange = AppSettings::setFilterAiMusic,
+                        )
+                    },
+                    onClick = { AppSettings.setFilterAiMusic(!filterAiMusic) },
+                )
+            }
+            if (aiAllowlist.isNotEmpty()) {
+                val resetAllowlistTitle = stringResource(R.string.ai_filter_clear_allowlist)
+                row(resetAllowlistTitle, "ai", "allowlist", "reset", "not ai") {
+                    SettingsRow(
+                        icon = SfIcons.VisibilityOff,
+                        title = resetAllowlistTitle,
+                        subtitle = stringResource(R.string.ai_filter_allowlist_count, aiAllowlist.size),
+                        onClick = AppSettings::clearAiAllowlist,
+                    )
+                }
+            }
         }
 
     }

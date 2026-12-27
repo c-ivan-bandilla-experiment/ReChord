@@ -723,6 +723,12 @@ object AppSettings {
     /** Keep playing similar music once the queue runs out. */
     val autoplay = MutableStateFlow(true)
 
+    /** Hide AI-generated YouTube songs from Home, Search, and Radio/AutoPlay. */
+    val filterAiMusic = MutableStateFlow(false)
+
+    /** Personal "Not AI" allowlist keys (`@handle`, `UC...` channel ID, or `video:<id>`). */
+    val aiFilterAllowlist = MutableStateFlow<Set<String>>(emptySet())
+
     /** Autoplay balance: Familiar (closer to known artists/tracks) vs Discovery (fresh relevant tracks). */
     val autoplayMode = MutableStateFlow(com.music.bitchord.data.model.AutoplayMode.FAMILIAR)
 
@@ -1627,6 +1633,10 @@ object AppSettings {
             AppFont.valueOf(prefs.getString(KEY_APP_FONT, null) ?: AppFont.DEFAULT.name)
         }.getOrDefault(AppFont.DEFAULT)
         autoplay.value = prefs.getBoolean(KEY_AUTOPLAY, true)
+        filterAiMusic.value = prefs.getBoolean(KEY_FILTER_AI_MUSIC, false)
+        aiFilterAllowlist.value = prefs.getStringSet(KEY_AI_FILTER_ALLOWLIST, emptySet()).orEmpty().toSet()
+        com.music.bitchord.data.aifilter.AiMusicFilter.enabled.value = filterAiMusic.value
+        com.music.bitchord.data.aifilter.AiMusicFilter.setAllowlist(aiFilterAllowlist.value)
         autoplayMode.value = runCatching {
             com.music.bitchord.data.model.AutoplayMode.valueOf(
                 prefs.getString("autoplay_mode", null) ?: com.music.bitchord.data.model.AutoplayMode.FAMILIAR.name,
@@ -2040,6 +2050,26 @@ object AppSettings {
     fun setAutoplay(value: Boolean) {
         autoplay.value = value
         prefs.edit().putBoolean(KEY_AUTOPLAY, value).apply()
+    }
+
+    fun setFilterAiMusic(value: Boolean) {
+        filterAiMusic.value = value
+        com.music.bitchord.data.aifilter.AiMusicFilter.enabled.value = value
+        prefs.edit().putBoolean(KEY_FILTER_AI_MUSIC, value).apply()
+    }
+
+    fun allowAiKeys(keys: Collection<String>) {
+        if (keys.isEmpty()) return
+        val updated = (aiFilterAllowlist.value + keys).toSet()
+        aiFilterAllowlist.value = updated
+        com.music.bitchord.data.aifilter.AiMusicFilter.setAllowlist(updated)
+        prefs.edit().putStringSet(KEY_AI_FILTER_ALLOWLIST, updated).apply()
+    }
+
+    fun clearAiAllowlist() {
+        aiFilterAllowlist.value = emptySet()
+        com.music.bitchord.data.aifilter.AiMusicFilter.setAllowlist(emptySet())
+        prefs.edit().remove(KEY_AI_FILTER_ALLOWLIST).apply()
     }
 
     fun setShuffleEnabled(value: Boolean) {
@@ -4333,6 +4363,8 @@ object AppSettings {
     private const val KEY_THEME = "theme_mode"
     private const val KEY_APP_FONT = "app_font"
     private const val KEY_AUTOPLAY = "autoplay"
+    private const val KEY_FILTER_AI_MUSIC = "filter_ai_music"
+    private const val KEY_AI_FILTER_ALLOWLIST = "ai_filter_allowlist"
     private const val KEY_SHUFFLE_ENABLED = "shuffle_enabled"
     private const val KEY_PLAY_RESETS_SHUFFLE = "play_resets_shuffle"
     private const val KEY_CONTINUE_NEXT_ALBUM = "continue_next_album"

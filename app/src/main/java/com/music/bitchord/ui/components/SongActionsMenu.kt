@@ -256,6 +256,24 @@ fun SongActionsMenu(
         fun startsGroup(): Boolean = drawnAny.also { drawnAny = true }
         val canRate = mutationTarget != TrackMutationTarget.NONE
         val shareAction = onShare?.takeIf { song.hasYouTubeIdentity() && song.localUri == null }
+        val flaggedAi by com.music.bitchord.data.aifilter.AiMusicFilter.flaggedVideoIds.collectAsStateWithLifecycle()
+        if (song.videoId in flaggedAi) {
+            if (startsGroup()) IosMenuSeparator()
+            ActionRow(
+                icon = SfIcons.Check,
+                label = stringResource(R.string.ai_filter_mark_not_ai),
+                accent = palette.accent,
+                onClick = {
+                    val channels = buildList {
+                        song.artistId?.let { add(it) }
+                        song.artists.forEach { ref -> ref.browseId?.let { add(it) } }
+                    }
+                    val keys = com.music.bitchord.data.aifilter.AiMusicFilter.allowKeysFor(song.videoId, channels)
+                    com.music.bitchord.data.settings.AppSettings.allowAiKeys(keys)
+                    onDismiss()
+                },
+            )
+        }
 
         if (fromQueue && (onPlayNextInQueue != null || onToggleStopAfterTrack != null || onSelectSongs != null || onRemoveFromQueue != null)) {
             if (startsGroup()) IosMenuSeparator()

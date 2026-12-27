@@ -2275,4 +2275,9 @@
     <string name="local_duplicates_confirm_delete_count">削除を確定 (%1$d)</string>
     <string name="retrying_match">一致する曲を検索中…</string>
     <string name="match_retry_not_found">YouTube Music ではまだ利用できません</string>
+    <string name="filter_ai_music">AI音楽をフィルター</string>
+    <string name="filter_ai_music_subtitle">ホーム・検索・ラジオからAI生成のYouTube楽曲を非表示にする</string>
+    <string name="ai_filter_clear_allowlist">AIフィルターの許可リストをリセット</string>
+    <string name="ai_filter_allowlist_count">%1$d件許可済み</string>
+    <string name="ai_filter_mark_not_ai">AIではない（アーティストを許可）</string>
 </resources>

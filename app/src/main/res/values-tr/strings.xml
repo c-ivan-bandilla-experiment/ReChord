@@ -2264,4 +2264,9 @@
     <string name="local_duplicates_confirm_delete_count">Silmeyi onayla (%1$d)</string>
     <string name="retrying_match">Eşleşme aranıyor…</string>
     <string name="match_retry_not_found">YouTube Music\'te hâlâ kullanılamıyor</string>
+    <string name="filter_ai_music">Yapay zeka müziğini filtrele</string>
+    <string name="filter_ai_music_subtitle">Yapay zeka üretimi YouTube şarkılarını Ana Sayfa, Arama ve Radyodan gizle</string>
+    <string name="ai_filter_clear_allowlist">Yapay zeka filtresi izin listesini sıfırla</string>
+    <string name="ai_filter_allowlist_count">%1$d izinli</string>
+    <string name="ai_filter_mark_not_ai">Yapay zeka değil (Sanatçıya izin ver)</string>
 </resources>

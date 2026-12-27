@@ -2279,4 +2279,9 @@
     <string name="local_duplicates_confirm_delete_count">Confirmar (%1$d)</string>
     <string name="retrying_match">Buscando coincidencia…</string>
     <string name="match_retry_not_found">Sigue sin estar disponible en YouTube Music</string>
+    <string name="filter_ai_music">Filtrar música con IA</string>
+    <string name="filter_ai_music_subtitle">Ocultar canciones de YouTube generadas por IA en Inicio, Búsqueda y Radio</string>
+    <string name="ai_filter_clear_allowlist">Restablecer lista de permitidos de IA</string>
+    <string name="ai_filter_allowlist_count">%1$d permitidos</string>
+    <string name="ai_filter_mark_not_ai">No es IA (Permitir artista)</string>
 </resources>

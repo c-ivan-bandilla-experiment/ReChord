@@ -2269,4 +2269,9 @@
     <string name="local_duplicates_confirm_delete_count">確認刪除 (%1$d)</string>
     <string name="retrying_match">正在尋找配對…</string>
     <string name="match_retry_not_found">YouTube Music 上仍無法播放</string>
+    <string name="filter_ai_music">Filter AI music</string>
+    <string name="filter_ai_music_subtitle">Hide AI-generated YouTube songs from Home, Search, and Radio</string>
+    <string name="ai_filter_clear_allowlist">Reset AI filter allowlist</string>
+    <string name="ai_filter_allowlist_count">%1$d allowed</string>
+    <string name="ai_filter_mark_not_ai">Not AI (Allow artist)</string>
 </resources>

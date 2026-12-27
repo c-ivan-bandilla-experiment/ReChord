@@ -2307,4 +2307,9 @@
     <string name="local_duplicates_confirm_delete_count">हटाने की पुष्टि (%1$d)</string>
     <string name="retrying_match">मिलान खोजा जा रहा है…</string>
     <string name="match_retry_not_found">YouTube Music पर अभी भी उपलब्ध नहीं है</string>
+    <string name="filter_ai_music">AI संगीत फ़िल्टर करें</string>
+    <string name="filter_ai_music_subtitle">होम, खोज और रेडियो से AI-जनित YouTube गाने छिपाएं</string>
+    <string name="ai_filter_clear_allowlist">AI फ़िल्टर अनुमति सूची रीसेट करें</string>
+    <string name="ai_filter_allowlist_count">%1$d अनुमत</string>
+    <string name="ai_filter_mark_not_ai">AI नहीं है (कलाकार को अनुमति दें)</string>
 </resources>
