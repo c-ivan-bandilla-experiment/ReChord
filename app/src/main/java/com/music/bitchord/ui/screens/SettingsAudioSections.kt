@@ -1381,7 +1381,7 @@ internal fun SettingsContentPreferencesSection(
                     title = filterAiTitle,
                     subtitle = stringResource(R.string.filter_ai_music_subtitle),
                     trailing = {
-                        SettingsSwitch(
+                        IosSwitch(
                             checked = filterAiMusic,
                             onCheckedChange = AppSettings::setFilterAiMusic,
                         )

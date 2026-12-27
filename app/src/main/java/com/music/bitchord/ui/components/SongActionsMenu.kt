@@ -270,7 +270,6 @@ fun SongActionsMenu(
                     }
                     val keys = com.music.bitchord.data.aifilter.AiMusicFilter.allowKeysFor(song.videoId, channels)
                     com.music.bitchord.data.settings.AppSettings.allowAiKeys(keys)
-                    onDismiss()
                 },
             )
         }
