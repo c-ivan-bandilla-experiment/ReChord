@@ -4268,7 +4268,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                         // each other through the same handful of values forever instead
                         // of settling — a full-amplitude standing oscillation, not the
                         // single-pixel shiver this rounding alone was built to absorb.
-                        // See [granted] below for the fix.
+                        // See [computeNextControlSpreadPx] below for the fix.
                         // Do not feed transitional artwork measurements back into the controls.
                         // The settled player's spread is retained throughout the return animation.
                         // Spotify's compact Canvas state removes the entire deck, making this
@@ -4282,29 +4282,19 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                         if (!compactPortrait && !lyricsOpen && !queueOpen && !queueDragging &&
                             collapseAtRest && controlDeckIsMeasured
                         ) {
-                            val target = with(density) {
-                                val half = slack
-                                    .coerceAtMost(CONTROL_GAP_SPREAD_MAX * 2)
-                                    .toPx()
-                                    .div(2f)
-                                    .roundToInt()
-                                (half * 2).toDp()
-                            }
-                            // Stepped towards [target] rather than jumped there in one
-                            // grant, so a late cancellation (see above) decays instead of
-                            // standing: still one pass to settle when the cancellation
-                            // does land on time, and a fast-converging approach rather
-                            // than a full-amplitude swing on the passes where it doesn't.
-                            val granted = with(density) {
-                                val steppedPx = (controlSpread.toPx() +
-                                    (target.toPx() - controlSpread.toPx()) * 0.4f)
-                                    .roundToInt()
-                                steppedPx.toDp()
-                            }
-                            if (granted != controlSpread) {
-                                SideEffect {
-                                    controlSpread = granted
-                                    if (!layoutPreview) lastControlSpread = granted
+                            with(density) {
+                                val currentPx = controlSpread.toPx().roundToInt()
+                                val grantedPx = computeNextControlSpreadPx(
+                                    currentPx = currentPx,
+                                    slackPx = slack.toPx(),
+                                    maxSpreadPx = (CONTROL_GAP_SPREAD_MAX * 2).toPx(),
+                                )
+                                if (grantedPx != currentPx) {
+                                    val granted = grantedPx.toDp()
+                                    SideEffect {
+                                        controlSpread = granted
+                                        if (!layoutPreview) lastControlSpread = granted
+                                    }
                                 }
                             }
                         }
@@ -5991,4 +5981,27 @@ private fun rememberSleeveCollapse(
         )
     }
     return collapse.asState()
+}
+
+/**
+ * Computes the next even-pixel `controlSpread` value from [currentPx] toward clamped [slackPx].
+ *
+ * Uses a ±2 px deadband and strictly even-pixel steps so splitting `controlSpread / 2` across
+ * the two transport spacers never lands on half-pixel boundaries that oscillate frame-to-frame.
+ */
+internal fun computeNextControlSpreadPx(
+    currentPx: Int,
+    slackPx: Float,
+    maxSpreadPx: Float,
+): Int {
+    val clamped = slackPx.coerceIn(0f, maxSpreadPx.coerceAtLeast(0f))
+    val targetPx = (clamped / 2f).roundToInt() * 2
+    val delta = targetPx - currentPx
+    if (abs(delta) <= 2) return currentPx
+    val steppedEven = ((currentPx + delta * 0.4f) / 2f).roundToInt() * 2
+    return if (steppedEven == currentPx) {
+        currentPx + if (delta > 0) 2 else -2
+    } else {
+        steppedEven
+    }
 }
