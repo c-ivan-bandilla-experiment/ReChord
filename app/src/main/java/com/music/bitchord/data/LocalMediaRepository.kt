@@ -240,9 +240,10 @@ object LocalMediaRepository {
     /** What MediaStore writes into a column it has nothing for. */
     private fun String?.cleanTag(): String? {
         val trimmed = this?.trim() ?: return null
-        return trimmed.takeUnless {
+        val valid = trimmed.takeUnless {
             it.isEmpty() || it.equals("<unknown>", ignoreCase = true) || it.equals("null", ignoreCase = true)
-        }
+        } ?: return null
+        return FastAudioTagReader.repairByteSwappedUtf16Ascii(valid)
     }
 
     /**

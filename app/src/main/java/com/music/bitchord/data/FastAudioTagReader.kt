@@ -28,7 +28,7 @@ object FastAudioTagReader {
      * gains new formats, tags, or audio-spec extraction so cached libraries
      * automatically refresh without wiping user data.
      */
-    const val SCHEMA_VERSION: Int = 9
+    const val SCHEMA_VERSION: Int = 10
 
     data class FastTags(
         val title: String? = null,
@@ -723,7 +723,33 @@ object FastAudioTagReader {
                 if (tagSize > 0) {
                     val tagEnd = minOf(10L + tagSize.toLong(), fileLen)
                     audioOffset = tagEnd
-                    if (majorVersion in 3..4) {
+                    if (majorVersion == 3 && (flags and 0x80) != 0) {
+                        val bodyLen = (tagEnd - 10L).coerceAtMost(512L * 1024L).toInt()
+                        if (bodyLen > 0) {
+                            val body = ByteArray(bodyLen)
+                            raf.seek(10L)
+                            raf.readFully(body)
+                            parseId3v2Body(body, majorVersion, flags)?.let { parsed ->
+                                title = parsed.title
+                                artist = parsed.artist
+                                album = parsed.album
+                                albumArtist = parsed.albumArtist
+                                titleSort = parsed.titleSort
+                                artistSort = parsed.artistSort
+                                albumSort = parsed.albumSort
+                                albumArtistSort = parsed.albumArtistSort
+                                trackNumber = parsed.trackNumber
+                                discNumber = parsed.discNumber
+                                genre = parsed.genre
+                                primaryYear = parsed.year
+                                primaryReleaseDate = parsed.releaseDate
+                                rgTrackDb = parsed.replayGainTrackDb
+                                rgAlbumDb = parsed.replayGainAlbumDb
+                                rgTrackPeak = parsed.replayGainTrackPeak
+                                rgAlbumPeak = parsed.replayGainAlbumPeak
+                            }
+                        }
+                    } else if (majorVersion in 3..4) {
                         var pos = 10L
                         if ((flags and 0x40) != 0 && pos + 4L <= tagEnd) {
                             val extBuf = ByteArray(4)
@@ -742,71 +768,85 @@ object FastAudioTagReader {
                             if (frameHeader[0] == 0.toByte()) break
                             val frameId = String(frameHeader, 0, 4, Charsets.ISO_8859_1)
                             val frameSize = if (majorVersion == 4) syncSafe32(frameHeader, 4) else be32(frameHeader, 4)
+                            val frameFlags2 = frameHeader[9].toInt() and 0xFF
                             val payloadStart = pos + 10L
                             val nextPos = payloadStart + frameSize.toLong()
                             if (frameSize <= 0 || nextPos > tagEnd) break
                             if (frameId in MP3_WANTED_FRAMES && frameSize <= 65_536) {
-                                val payload = ByteArray(frameSize)
-                                raf.readFully(payload)
-                                when (frameId) {
-                                    "TIT2" -> decodeId3Text(payload, 0, frameSize)?.let { title = it }
-                                    "TPE1" -> decodeId3Text(payload, 0, frameSize, joinMultiValue = true)?.let { artist = joinUniqueTagValue(artist, it) }
-                                    "TALB" -> decodeId3Text(payload, 0, frameSize)?.let { album = it }
-                                    "TPE2" -> decodeId3Text(payload, 0, frameSize, joinMultiValue = true)?.let { albumArtist = joinUniqueTagValue(albumArtist, it) }
-                                    "TSOT" -> decodeId3Text(payload, 0, frameSize)?.let { titleSort = it }
-                                    "TSOP" -> decodeId3Text(payload, 0, frameSize)?.let { artistSort = it }
-                                    "TSOA" -> decodeId3Text(payload, 0, frameSize)?.let { albumSort = it }
-                                    "TSO2" -> decodeId3Text(payload, 0, frameSize)?.let { albumArtistSort = it }
-                                    "TRCK" -> parseNumber(decodeId3Text(payload, 0, frameSize))?.let { trackNumber = it }
-                                    "TPOS" -> parseNumber(decodeId3Text(payload, 0, frameSize))?.let { discNumber = it }
-                                    "TCON" -> cleanId3Genre(decodeId3Text(payload, 0, frameSize, joinMultiValue = true))?.let { genre = it }
-                                    "TDRC", "TYER" -> decodeId3Text(payload, 0, frameSize)?.let { raw ->
-                                        parseYear(raw)?.let { primaryYear = it }
-                                        parseReleaseDate(raw)?.let { parsed ->
-                                            if (primaryReleaseDate == null || parsed.length > primaryReleaseDate!!.length) {
-                                                primaryReleaseDate = parsed
+                                val rawPayload = ByteArray(frameSize)
+                                raf.readFully(rawPayload)
+                                val normalized = normalizeId3FramePayload(
+                                    data = rawPayload,
+                                    offset = 0,
+                                    length = frameSize,
+                                    majorVersion = majorVersion,
+                                    tagFlags = flags,
+                                    frameFlags2 = frameFlags2,
+                                )
+                                if (normalized != null) {
+                                    val payload = normalized.data
+                                    val pOff = normalized.offset
+                                    val pLen = normalized.length
+                                    when (frameId) {
+                                        "TIT2" -> decodeId3Text(payload, pOff, pLen)?.let { title = it }
+                                        "TPE1" -> decodeId3Text(payload, pOff, pLen, joinMultiValue = true)?.let { artist = joinUniqueTagValue(artist, it) }
+                                        "TALB" -> decodeId3Text(payload, pOff, pLen)?.let { album = it }
+                                        "TPE2" -> decodeId3Text(payload, pOff, pLen, joinMultiValue = true)?.let { albumArtist = joinUniqueTagValue(albumArtist, it) }
+                                        "TSOT" -> decodeId3Text(payload, pOff, pLen)?.let { titleSort = it }
+                                        "TSOP" -> decodeId3Text(payload, pOff, pLen)?.let { artistSort = it }
+                                        "TSOA" -> decodeId3Text(payload, pOff, pLen)?.let { albumSort = it }
+                                        "TSO2" -> decodeId3Text(payload, pOff, pLen)?.let { albumArtistSort = it }
+                                        "TRCK" -> parseNumber(decodeId3Text(payload, pOff, pLen))?.let { trackNumber = it }
+                                        "TPOS" -> parseNumber(decodeId3Text(payload, pOff, pLen))?.let { discNumber = it }
+                                        "TCON" -> cleanId3Genre(decodeId3Text(payload, pOff, pLen, joinMultiValue = true))?.let { genre = it }
+                                        "TDRC", "TYER" -> decodeId3Text(payload, pOff, pLen)?.let { raw ->
+                                            parseYear(raw)?.let { primaryYear = it }
+                                            parseReleaseDate(raw)?.let { parsed ->
+                                                if (primaryReleaseDate == null || parsed.length > primaryReleaseDate!!.length) {
+                                                    primaryReleaseDate = parsed
+                                                }
                                             }
                                         }
-                                    }
-                                    "TDAT" -> decodeId3Text(payload, 0, frameSize)?.let { tdatRaw = it }
-                                    "TDRL", "TDOR", "TORY" -> decodeId3Text(payload, 0, frameSize)?.let { raw ->
-                                        parseYear(raw)?.let { fallbackYear = it }
-                                        parseReleaseDate(raw)?.let { parsed ->
-                                            if (fallbackReleaseDate == null || parsed.length > fallbackReleaseDate!!.length) {
-                                                fallbackReleaseDate = parsed
+                                        "TDAT" -> decodeId3Text(payload, pOff, pLen)?.let { tdatRaw = it }
+                                        "TDRL", "TDOR", "TORY" -> decodeId3Text(payload, pOff, pLen)?.let { raw ->
+                                            parseYear(raw)?.let { fallbackYear = it }
+                                            parseReleaseDate(raw)?.let { parsed ->
+                                                if (fallbackReleaseDate == null || parsed.length > fallbackReleaseDate!!.length) {
+                                                    fallbackReleaseDate = parsed
+                                                }
                                             }
                                         }
-                                    }
-                                    "TXXX" -> decodeId3Txxx(payload, 0, frameSize)?.let { (desc, value) ->
-                                        when (desc.uppercase(Locale.ROOT)) {
-                                            "REPLAYGAIN_TRACK_GAIN" -> parseReplayGainDb(value)?.let { rgTrackDb = it }
-                                            "REPLAYGAIN_ALBUM_GAIN" -> parseReplayGainDb(value)?.let { rgAlbumDb = it }
-                                            "REPLAYGAIN_TRACK_PEAK" -> parseReplayGainPeak(value)?.let { rgTrackPeak = it }
-                                            "REPLAYGAIN_ALBUM_PEAK" -> parseReplayGainPeak(value)?.let { rgAlbumPeak = it }
-                                            "TITLESORT" -> if (titleSort == null) titleSort = value
-                                            "ARTISTSORT" -> if (artistSort == null) artistSort = value
-                                            "ALBUMSORT" -> if (albumSort == null) albumSort = value
-                                            "ALBUMARTISTSORT", "ALBUM ARTIST SORT" -> if (albumArtistSort == null) albumArtistSort = value
-                                            "YEAR", "DATE", "ORIGINALYEAR", "ORIGINALDATE", "RELEASEDATE", "RELEASE_DATE" -> {
-                                                parseYear(value)?.let { if (fallbackYear == null) fallbackYear = it }
-                                                parseReleaseDate(value)?.let { parsed ->
-                                                    if (fallbackReleaseDate == null || parsed.length > fallbackReleaseDate!!.length) {
-                                                        fallbackReleaseDate = parsed
+                                        "TXXX" -> decodeId3Txxx(payload, pOff, pLen)?.let { (desc, value) ->
+                                            when (desc.uppercase(Locale.ROOT)) {
+                                                "REPLAYGAIN_TRACK_GAIN" -> parseReplayGainDb(value)?.let { rgTrackDb = it }
+                                                "REPLAYGAIN_ALBUM_GAIN" -> parseReplayGainDb(value)?.let { rgAlbumDb = it }
+                                                "REPLAYGAIN_TRACK_PEAK" -> parseReplayGainPeak(value)?.let { rgTrackPeak = it }
+                                                "REPLAYGAIN_ALBUM_PEAK" -> parseReplayGainPeak(value)?.let { rgAlbumPeak = it }
+                                                "TITLESORT" -> if (titleSort == null) titleSort = value
+                                                "ARTISTSORT" -> if (artistSort == null) artistSort = value
+                                                "ALBUMSORT" -> if (albumSort == null) albumSort = value
+                                                "ALBUMARTISTSORT", "ALBUM ARTIST SORT" -> if (albumArtistSort == null) albumArtistSort = value
+                                                "YEAR", "DATE", "ORIGINALYEAR", "ORIGINALDATE", "RELEASEDATE", "RELEASE_DATE" -> {
+                                                    parseYear(value)?.let { if (fallbackYear == null) fallbackYear = it }
+                                                    parseReleaseDate(value)?.let { parsed ->
+                                                        if (fallbackReleaseDate == null || parsed.length > fallbackReleaseDate!!.length) {
+                                                            fallbackReleaseDate = parsed
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
-                                    }
-                                    // RVA2 fallback (TXXX REPLAYGAIN_* always takes precedence regardless of frame order).
-                                    "RVA2" -> decodeId3Rva2(payload, 0, frameSize)?.let { (ident, gainDb, peak) ->
-                                        when {
-                                            ident.equals("album", ignoreCase = true) -> {
-                                                if (rgAlbumDb == null) rgAlbumDb = gainDb
-                                                if (rgAlbumPeak == null && peak != null) rgAlbumPeak = peak
-                                            }
-                                            ident.equals("track", ignoreCase = true) -> {
-                                                if (rgTrackDb == null) rgTrackDb = gainDb
-                                                if (rgTrackPeak == null && peak != null) rgTrackPeak = peak
+                                        // RVA2 fallback (TXXX REPLAYGAIN_* always takes precedence regardless of frame order).
+                                        "RVA2" -> decodeId3Rva2(payload, pOff, pLen)?.let { (ident, gainDb, peak) ->
+                                            when {
+                                                ident.equals("album", ignoreCase = true) -> {
+                                                    if (rgAlbumDb == null) rgAlbumDb = gainDb
+                                                    if (rgAlbumPeak == null && peak != null) rgAlbumPeak = peak
+                                                }
+                                                ident.equals("track", ignoreCase = true) -> {
+                                                    if (rgTrackDb == null) rgTrackDb = gainDb
+                                                    if (rgTrackPeak == null && peak != null) rgTrackPeak = peak
+                                                }
                                             }
                                         }
                                     }
@@ -1120,6 +1160,14 @@ object FastAudioTagReader {
         val available = (chunkSize - 10L).coerceAtLeast(0L)
         val bodyEnd = bodyStart + minOf(tagSize.toLong(), available)
         if (bodyEnd <= bodyStart) return null
+        if (majorVersion == 3 && (flags and 0x80) != 0) {
+            val bodyLen = (bodyEnd - bodyStart).coerceAtMost(512L * 1024L).toInt()
+            if (bodyLen <= 0) return null
+            val body = ByteArray(bodyLen)
+            raf.seek(bodyStart)
+            raf.readFully(body)
+            return parseId3v2Body(body, majorVersion, flags)
+        }
 
         var pos = bodyStart
         if ((flags and 0x40) != 0 && pos + 4L <= bodyEnd) {
@@ -1160,12 +1208,16 @@ object FastAudioTagReader {
                 if (frameHdr[0] == 0.toByte()) break
                 val frameId = String(frameHdr, 0, 4, Charsets.ISO_8859_1)
                 val frameSize = if (majorVersion == 4) syncSafe32(frameHdr, 4) else be32(frameHdr, 4)
+                val frameFlags2 = frameHdr[9].toInt() and 0xFF
                 pos += 10L
                 if (frameSize <= 0 || frameSize.toLong() > bodyEnd - pos) break
                 if (frameSize <= MAX_ID3_TEXT_FRAME_BYTES && frameId in ID3_V23_TEXT_FRAMES) {
                     val data = ByteArray(frameSize)
                     raf.readFully(data)
-                    acc.applyV23Frame(frameId, data, 0, frameSize)
+                    val normalized = normalizeId3FramePayload(data, 0, frameSize, majorVersion, flags, frameFlags2)
+                    if (normalized != null) {
+                        acc.applyV23Frame(frameId, normalized.data, normalized.offset, normalized.length)
+                    }
                 }
                 pos += frameSize.toLong()
             }
@@ -1189,11 +1241,18 @@ object FastAudioTagReader {
         startOffset: Int = 0,
         endOffset: Int = body.size,
     ): FastTags? {
-        val limit = endOffset.coerceIn(startOffset, body.size)
-        var offset = startOffset
+        val effectiveSlice = if (majorVersion == 3 && (flags and 0x80) != 0) {
+            deunsynchronise(body, startOffset, endOffset.coerceIn(startOffset, body.size) - startOffset)
+        } else {
+            Id3ByteSlice(body, startOffset, endOffset.coerceIn(startOffset, body.size) - startOffset)
+        }
+        val effectiveBody = effectiveSlice.data
+        var offset = effectiveSlice.offset
+        val limit = effectiveSlice.offset + effectiveSlice.length
+        val effectiveFlags = if (majorVersion == 3) flags and 0x80.inv() else flags
         // Skip extended header if present (guard against negative/corrupt 32-bit sizes).
-        if ((flags and 0x40) != 0 && offset + 4 <= limit) {
-            val extSize = if (majorVersion == 4) syncSafe32(body, offset) else be32(body, offset)
+        if ((effectiveFlags and 0x40) != 0 && offset + 4 <= limit) {
+            val extSize = if (majorVersion == 4) syncSafe32(effectiveBody, offset) else be32(effectiveBody, offset)
             val extSkip = if (majorVersion == 4) extSize.toLong() else extSize.toLong() + 4L
             if (extSkip !in 1L..(limit - offset).toLong()) return null
             offset += extSkip.toInt()
@@ -1202,24 +1261,28 @@ object FastAudioTagReader {
         val acc = Id3TagAccumulator()
         if (majorVersion == 2) {
             while (offset + 6 <= limit) {
-                if (body[offset] == 0.toByte()) break
-                val frameId = String(body, offset, 3, Charsets.ISO_8859_1)
-                val frameSize = ((body[offset + 3].toInt() and 0xFF) shl 16) or
-                    ((body[offset + 4].toInt() and 0xFF) shl 8) or
-                    (body[offset + 5].toInt() and 0xFF)
+                if (effectiveBody[offset] == 0.toByte()) break
+                val frameId = String(effectiveBody, offset, 3, Charsets.ISO_8859_1)
+                val frameSize = ((effectiveBody[offset + 3].toInt() and 0xFF) shl 16) or
+                    ((effectiveBody[offset + 4].toInt() and 0xFF) shl 8) or
+                    (effectiveBody[offset + 5].toInt() and 0xFF)
                 offset += 6
                 if (frameSize <= 0 || frameSize > limit - offset) break
-                acc.applyV22Frame(frameId, body, offset, frameSize)
+                acc.applyV22Frame(frameId, effectiveBody, offset, frameSize)
                 offset += frameSize
             }
         } else {
             while (offset + 10 <= limit) {
-                if (body[offset] == 0.toByte()) break // Padding reached.
-                val frameId = String(body, offset, 4, Charsets.ISO_8859_1)
-                val frameSize = if (majorVersion == 4) syncSafe32(body, offset + 4) else be32(body, offset + 4)
+                if (effectiveBody[offset] == 0.toByte()) break // Padding reached.
+                val frameId = String(effectiveBody, offset, 4, Charsets.ISO_8859_1)
+                val frameSize = if (majorVersion == 4) syncSafe32(effectiveBody, offset + 4) else be32(effectiveBody, offset + 4)
+                val frameFlags2 = effectiveBody[offset + 9].toInt() and 0xFF
                 offset += 10
                 if (frameSize <= 0 || frameSize > limit - offset) break
-                acc.applyV23Frame(frameId, body, offset, frameSize)
+                val normalized = normalizeId3FramePayload(effectiveBody, offset, frameSize, majorVersion, effectiveFlags, frameFlags2)
+                if (normalized != null) {
+                    acc.applyV23Frame(frameId, normalized.data, normalized.offset, normalized.length)
+                }
                 offset += frameSize
             }
         }
@@ -1296,6 +1359,160 @@ object FastAudioTagReader {
         }
     }
 
+    private data class Id3ByteSlice(val data: ByteArray, val offset: Int, val length: Int)
+
+    private data class Utf16Slice(val offset: Int, val length: Int, val charset: Charset)
+
+    private fun deunsynchronise(data: ByteArray, offset: Int, length: Int): Id3ByteSlice {
+        val end = offset + length
+        var hasEscape = false
+        var i = offset
+        while (i + 1 < end) {
+            if (data[i] == 0xFF.toByte() && data[i + 1] == 0x00.toByte()) {
+                hasEscape = true
+                break
+            }
+            i++
+        }
+        if (!hasEscape) return Id3ByteSlice(data, offset, length)
+        val out = ByteArray(length)
+        var outLen = 0
+        var j = offset
+        while (j < end) {
+            val b = data[j]
+            out[outLen++] = b
+            if (b == 0xFF.toByte() && j + 1 < end && data[j + 1] == 0x00.toByte()) {
+                j += 2
+            } else {
+                j++
+            }
+        }
+        return Id3ByteSlice(out, 0, outLen)
+    }
+
+    /**
+     * Normalizes an ID3v2.3/2.4 frame payload by skipping compressed/encrypted frames,
+     * undoing ID3v2.4 per-frame unsynchronisation (`FF 00` -> `FF`, which otherwise
+     * breaks UTF-16LE BOMs `FF FE` into `FF 00 FE`), and stripping optional
+     * grouping/data-length prefixes. (ID3v2.3 tag-level unsync is undone on the whole
+     * tag body in [parseId3v2Body] before frame sizes are read.)
+     */
+    private fun normalizeId3FramePayload(
+        data: ByteArray,
+        offset: Int,
+        length: Int,
+        majorVersion: Int,
+        tagFlags: Int,
+        frameFlags2: Int,
+    ): Id3ByteSlice? {
+        if (length <= 0) return null
+        val unsync: Boolean
+        var skipPrefix = 0
+        if (majorVersion == 4) {
+            if ((frameFlags2 and 0x0C) != 0) return null // compressed (0x08) or encrypted (0x04)
+            unsync = (tagFlags and 0x80) != 0 || (frameFlags2 and 0x02) != 0
+            if ((frameFlags2 and 0x40) != 0) skipPrefix += 1 // grouping identity
+            if ((frameFlags2 and 0x01) != 0) skipPrefix += 4 // data length indicator
+        } else {
+            if ((frameFlags2 and 0xC0) != 0) return null // compressed (0x80) or encrypted (0x40)
+            unsync = false
+            if ((frameFlags2 and 0x20) != 0) skipPrefix += 1 // grouping identity
+        }
+        if (skipPrefix >= length) return null
+        val start = offset + skipPrefix
+        val remLen = length - skipPrefix
+        return if (unsync) deunsynchronise(data, start, remLen) else Id3ByteSlice(data, start, remLen)
+    }
+
+    /**
+     * Resolves the UTF-16 byte order for ID3v2 encoding 1 (UTF-16 with BOM) and
+     * encoding 2 (UTF-16BE). Honors an explicit BOM even on encoding 2, detects
+     * BOM-less UTF-16LE ASCII/Latin tags that Java's `Charsets.UTF_16` would
+     * otherwise misread as UTF-16BE CJK ideographs (e.g. "Nina" -> "一椀渀愀"), and
+     * truncates odd trailing bytes so broken single-null terminators don't emit U+FFFD.
+     */
+    private fun resolveUtf16Slice(
+        data: ByteArray,
+        offset: Int,
+        length: Int,
+        encoding: Int,
+        fallbackCharset: Charset? = null,
+    ): Utf16Slice {
+        if (length >= 2) {
+            val b0 = data[offset].toInt() and 0xFF
+            val b1 = data[offset + 1].toInt() and 0xFF
+            if (b0 == 0xFF && b1 == 0xFE) {
+                return Utf16Slice(offset + 2, (length - 2) and 1.inv(), Charsets.UTF_16LE)
+            }
+            if (b0 == 0xFE && b1 == 0xFF) {
+                return Utf16Slice(offset + 2, (length - 2) and 1.inv(), Charsets.UTF_16BE)
+            }
+        }
+        val evenLen = length and 1.inv()
+        var leAsciiPairs = 0
+        var leLatinPairs = 0
+        var beAsciiPairs = 0
+        var beLatinPairs = 0
+        var nonNullPairs = 0
+        var singleLeDigit = false
+        var i = offset
+        val end = offset + evenLen
+        while (i + 1 < end) {
+            val b0 = data[i].toInt() and 0xFF
+            val b1 = data[i + 1].toInt() and 0xFF
+            if (b0 != 0 || b1 != 0) {
+                nonNullPairs++
+                if (b1 == 0) {
+                    if (b0 in 0x20..0x7E) {
+                        leAsciiPairs++
+                        leLatinPairs++
+                        if (nonNullPairs == 1 && b0 in 0x30..0x39) singleLeDigit = true
+                    } else if (b0 in 0xA0..0xFF) {
+                        leLatinPairs++
+                    }
+                } else if (b0 == 0) {
+                    if (b1 in 0x20..0x7E) {
+                        beAsciiPairs++
+                        beLatinPairs++
+                    } else if (b1 in 0xA0..0xFF) {
+                        beLatinPairs++
+                    }
+                }
+            }
+            i += 2
+        }
+        val charset = when {
+            (nonNullPairs == 1 && singleLeDigit) || (leAsciiPairs >= 2 && leLatinPairs == nonNullPairs) -> Charsets.UTF_16LE
+            beAsciiPairs >= 2 && beLatinPairs == nonNullPairs -> Charsets.UTF_16BE
+            fallbackCharset != null -> fallbackCharset
+            encoding == 2 -> Charsets.UTF_16BE
+            else -> Charsets.UTF_16
+        }
+        return Utf16Slice(offset, evenLen, charset)
+    }
+
+    /**
+     * Safety net for MediaStore/retriever strings where BOM-less UTF-16LE ASCII/Latin-1
+     * was decoded as UTF-16BE (e.g. `"一椀渀愀"` for `"Nina"`). Only triggers when
+     * `text.length >= 3`, every character has low byte `0x00` and high byte in printable
+     * ASCII (`0x20..0x7E`) or Latin-1 (`0xA0..0xFF`), and at least 2 characters are ASCII,
+     * so genuine CJK/Korean titles are never altered.
+     */
+    internal fun repairByteSwappedUtf16Ascii(text: String): String {
+        if (text.length < 3) return text
+        var asciiCount = 0
+        for (i in 0 until text.length) {
+            val code = text[i].code
+            if ((code and 0xFF) != 0) return text
+            val hi = code ushr 8
+            if (hi in 0x20..0x7E) asciiCount++
+            else if (hi !in 0xA0..0xFF) return text
+        }
+        if (asciiCount < 2) return text
+        val chars = CharArray(text.length) { idx -> (text[idx].code ushr 8).toChar() }
+        return String(chars)
+    }
+
     private fun decodeId3Text(
         data: ByteArray,
         offset: Int,
@@ -1306,15 +1523,15 @@ object FastAudioTagReader {
         val encoding = data[offset].toInt() and 0xFF
         val textOffset = offset + 1
         val textLen = length - 1
-        val charset: Charset = when (encoding) {
-            0 -> Charsets.ISO_8859_1
-            1 -> Charsets.UTF_16
-            2 -> Charsets.UTF_16BE
-            3 -> Charsets.UTF_8
-            else -> Charsets.UTF_8
-        }
         return runCatching {
-            val raw = String(data, textOffset, textLen, charset)
+            val raw = if (encoding == 1 || encoding == 2) {
+                val slice = resolveUtf16Slice(data, textOffset, textLen, encoding)
+                if (slice.length <= 0) return null
+                String(data, slice.offset, slice.length, slice.charset)
+            } else {
+                val charset = if (encoding == 0) Charsets.ISO_8859_1 else Charsets.UTF_8
+                String(data, textOffset, textLen, charset)
+            }
             if (joinMultiValue && raw.indexOf('\u0000') >= 0) {
                 var joined: String? = null
                 for (part in raw.split('\u0000')) {
@@ -2272,11 +2489,29 @@ object FastAudioTagReader {
         if (split <= bodyStart) return null
         val valStart = split + if (isUtf16) 2 else 1
         if (valStart >= bodyEnd) return null
+        val descSlice = if (isUtf16) resolveUtf16Slice(data, bodyStart, split - bodyStart, encoding) else null
+        val valSlice = if (isUtf16) {
+            resolveUtf16Slice(data, valStart, bodyEnd - valStart, encoding, fallbackCharset = descSlice?.charset)
+        } else {
+            null
+        }
         val desc = runCatching {
-            String(data, bodyStart, split - bodyStart, charset).trim { it == '\u0000' || it.isWhitespace() }
+            val raw = if (descSlice != null) {
+                if (descSlice.length <= 0) return null
+                String(data, descSlice.offset, descSlice.length, descSlice.charset)
+            } else {
+                String(data, bodyStart, split - bodyStart, charset)
+            }
+            raw.trim { it == '\u0000' || it == '\uFEFF' || it.isWhitespace() }
         }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
         val value = runCatching {
-            String(data, valStart, bodyEnd - valStart, charset).trim { it == '\u0000' || it.isWhitespace() }
+            val raw = if (valSlice != null) {
+                if (valSlice.length <= 0) return null
+                String(data, valSlice.offset, valSlice.length, valSlice.charset)
+            } else {
+                String(data, valStart, bodyEnd - valStart, charset)
+            }
+            raw.trim { it == '\u0000' || it == '\uFEFF' || it.isWhitespace() }
         }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
         return desc to value
     }
