@@ -11,6 +11,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import com.music.bitchord.playback.audio.bitperfect.BitPerfectAudioSink
 import com.music.bitchord.playback.audio.bitperfect.BitPerfectDriver
 import com.music.bitchord.playback.audio.bitperfect.BitPerfectOutput
+import com.music.bitchord.playback.audio.bitperfect.DsdPolicy
 import com.music.bitchord.playback.audio.bitperfect.BitPerfectOutputs
 import com.music.bitchord.playback.audio.bitperfect.BitPerfectRoutingSink
 import com.music.bitchord.playback.audio.bitperfect.BitPerfectTransport
@@ -279,13 +280,13 @@ class DsdPassthroughTest {
         val auto = com.music.bitchord.data.settings.UsbDsdMode.AUTO
         val pcm = com.music.bitchord.data.settings.UsbDsdMode.PCM
         // Unknown capabilities (e.g. just cleared by compatibility mode change) stay allowed.
-        assertTrue(BitPerfectOutput.rawDsdAllowedAfterPolicyChange(direct, auto, knownCapabilities = false, DsdTransportMode.NONE))
+        assertTrue(DsdPolicy.rawDsdAllowedAfterPolicyChange(direct, auto, knownCapabilities = false, DsdTransportMode.NONE))
         // Known capabilities resolving to DoP/Native stay allowed; resolving to NONE fails fast.
-        assertTrue(BitPerfectOutput.rawDsdAllowedAfterPolicyChange(direct, auto, knownCapabilities = true, DsdTransportMode.DOP))
-        assertFalse(BitPerfectOutput.rawDsdAllowedAfterPolicyChange(direct, auto, knownCapabilities = true, DsdTransportMode.NONE))
+        assertTrue(DsdPolicy.rawDsdAllowedAfterPolicyChange(direct, auto, knownCapabilities = true, DsdTransportMode.DOP))
+        assertFalse(DsdPolicy.rawDsdAllowedAfterPolicyChange(direct, auto, knownCapabilities = true, DsdTransportMode.NONE))
         // Explicit PCM mode or leaving Direct USB always fails fast even when capabilities are unknown.
-        assertFalse(BitPerfectOutput.rawDsdAllowedAfterPolicyChange(direct, pcm, knownCapabilities = false, DsdTransportMode.NONE))
-        assertFalse(BitPerfectOutput.rawDsdAllowedAfterPolicyChange(android, auto, knownCapabilities = false, DsdTransportMode.DOP))
+        assertFalse(DsdPolicy.rawDsdAllowedAfterPolicyChange(direct, pcm, knownCapabilities = false, DsdTransportMode.NONE))
+        assertFalse(DsdPolicy.rawDsdAllowedAfterPolicyChange(android, auto, knownCapabilities = false, DsdTransportMode.DOP))
     }
 
     private class DummyAudioSink : AudioSink {
