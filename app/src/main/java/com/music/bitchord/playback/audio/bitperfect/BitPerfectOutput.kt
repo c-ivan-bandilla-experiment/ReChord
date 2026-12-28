@@ -541,7 +541,7 @@ internal object BitPerfectOutput {
             UsbDirectDevices.manager(context)?.let(UsbDirectDevices::audioDevice)
         } else null
         applySavedDriver(context, audio)
-        refreshLeadIn(context, audio)
+        leadIn.refreshLeadIn(attachedUsbDac(context, audio))
         refreshRateSwitching(context)
         refreshUsbOptions(context)
         // A parked claim lasts only while Direct USB would still open it the same way.
@@ -820,15 +820,15 @@ internal object BitPerfectOutput {
             override fun normalReductionGain() = 1f
 
             override fun leadInMs(transport: BitPerfectTransport) =
-                this@BitPerfectOutput.leadInMs(transport)
+                leadIn.leadInMs(transport)
 
             override fun leadInPlayed(transport: BitPerfectTransport) =
-                this@BitPerfectOutput.leadInPlayed(transport)
+                leadIn.leadInPlayed(transport)
 
             override fun onTransportAdvancing(transport: BitPerfectTransport) =
                 this@BitPerfectOutput.onTransportAdvancing(app, transport)
 
-            override fun forgetLeadIn() = this@BitPerfectOutput.forgetLeadIn()
+            override fun forgetLeadIn() = leadIn.forgetLeadIn()
 
             override fun noteNormalOutputStopped() {
                 normalStoppedAtMs = android.os.SystemClock.elapsedRealtime()
@@ -1308,7 +1308,7 @@ internal object BitPerfectOutput {
                 handback.clear()
                 usbArrival.onDetached(deviceId)
                 detachGeneration++
-                leadHeard = null
+                leadIn.forgetLeadIn()
                 clearPlannedSkipsLocked()
                 if (autoReclaimedHoldDeviceId == deviceId) autoReclaimedHoldDeviceId = null
                 parkedDirect?.let {
@@ -2427,7 +2427,7 @@ internal object BitPerfectOutput {
                                 applyDirectHandbackCapIfDue(context)
                             }
                             owner = requester
-                            leadTarget = chosen?.attachment
+                            leadIn.leadTarget = chosen?.attachment
                                 ?.takeIf { !it.startsWith(WIRED_ATTACHMENT) }
                                 ?.let { dacId(context, audio, it) }
                                 ?.let { opened to it }
@@ -2554,7 +2554,7 @@ internal object BitPerfectOutput {
         }
         val usbAttached = usbDirectAttached()
         val playedAudio = activeAdvancingGeneration == transport.generation
-        val dacOutput = transport is UsbdacDirectTransport || leadTarget?.first === transport
+        val dacOutput = transport is UsbdacDirectTransport || leadIn.leadTarget?.first === transport
         val directLost = transport is UsbdacDirectTransport && reason.disconnected
         val mayRetry = if (directLost) {
             // The stream can notice before the news of the unplug arrives.
@@ -2582,7 +2582,7 @@ internal object BitPerfectOutput {
         if (reason.kind == FailureKind.ROUTE_CHANGED && (more || !reason.disconnected)) {
             // A DAC that is re-enumerating comes back as an Android output shortly.
             // Only for the DAC's own outputs: a wired jack's route loss has no wait.
-            if (usbAttached && leadTarget?.first === transport) {
+            if (usbAttached && leadIn.leadTarget?.first === transport) {
                 val now = android.os.SystemClock.elapsedRealtime()
                 handback.start(UsbHandback.FAILED_CLAIM_SETTLE_MS)
                 reopen.androidPollAtMs = now + AndroidWarmup.POLL_MS
@@ -3454,52 +3454,12 @@ internal object BitPerfectOutput {
 
     private const val MIN_UNSUPPORTED_WARMUP_MS = 1_500L
 
-    /**
-     * What a USB DAC was last given its lead-in silence for: the format on the
-     * wire, which is what the DAC switches on. A 16-bit track kept on a 24-bit
-     * setup is no switch.
-     */
-    private data class LeadFormat(
-        val dac: String,
-        val driver: BitPerfectDriver,
-        val sampleRate: Int,
-        val outputBits: Int,
-        val validBits: Int,
-    )
-
-    /** The DAC behind the open transport; null on an output that gets no lead-in. */
-    @Volatile private var leadTarget: Pair<BitPerfectTransport, DacId>? = null
-    private var leadDue: Pair<BitPerfectTransport, LeadFormat>? = null
-    private var leadHeard: LeadFormat? = null
-
-    private val _leadInChoice = MutableStateFlow<Int?>(null)
-
-    /** The attached USB DAC's lead-in silence in milliseconds; null without one. */
-    val leadInChoice: StateFlow<Int?> = _leadInChoice.asStateFlow()
-
-    @Synchronized
-    private fun leadInMs(transport: BitPerfectTransport): Int {
-        val (_, id) = leadTarget?.takeIf { it.first === transport } ?: return 0
-        val format = LeadFormat(
-            id.read.first(), transport.driver, transport.sampleRate, transport.outputBits, transport.validBits,
-        )
-        if (format == leadHeard) return 0
-        // Not heard until played through: a reopen during the silence gets it again.
-        leadHeard = null
-        leadDue = transport to format
-        val context = appContextForApprovals ?: return 0
-        return dacMemory(context).leadInMs(id)
+    private val leadIn = LeadInSilence(lock = this) { dac ->
+        appContextForApprovals?.let { dacMemory(it).leadInMs(dac) }
     }
 
-    @Synchronized
-    private fun leadInPlayed(transport: BitPerfectTransport) {
-        leadDue?.takeIf { it.first === transport }?.let { leadHeard = it.second }
-    }
-
-    @Synchronized
-    private fun forgetLeadIn() {
-        leadHeard = null
-    }
+    /** See [LeadInSilence.leadInChoice]. */
+    val leadInChoice: StateFlow<Int?> get() = leadIn.leadInChoice
 
     /** The USB DAC whose settings apply: the attached one, held or listed. */
     private fun attachedUsbDac(context: Context, audio: AudioManager?): DacId? {
@@ -3507,19 +3467,12 @@ internal object BitPerfectOutput {
         return dacId(context, audio, ANDROID_USB_ATTACHMENT + listed?.id)
     }
 
-    private fun refreshLeadIn(context: Context, audio: AudioManager?) {
-        val id = attachedUsbDac(context, audio)
-        if (id == null) leadHeard = null
-        _leadInChoice.value = id?.let(dacMemory(context)::leadInMs)
-    }
-
     /** Takes effect the next time an output opens; playback is left alone. */
     @Synchronized
     fun chooseLeadIn(context: Context, millis: Int) {
         val id = attachedUsbDac(context, context.getSystemService(AudioManager::class.java)) ?: return
         dacMemory(context).saveLeadInMs(id, millis)
-        leadHeard = null
-        _leadInChoice.value = millis
+        leadIn.chosen(millis)
     }
 
     /** A stopped Direct USB stream whose DAC is still claimed, waiting to be retuned. */
@@ -3759,7 +3712,7 @@ internal object BitPerfectOutput {
         held.expiry.cancel(false)
         closingParkedStreams.addLast(held)
         if (volumeTarget?.transport === held.transport) volumeTarget = null
-        leadHeard = null
+        leadIn.forgetLeadIn()
         letGoOfUsb(held.transport)
         publishIdle()
         return held
@@ -3883,7 +3836,7 @@ internal object BitPerfectOutput {
             )
             synchronized(this) {
                 if (volumeTarget?.transport === held.transport) volumeTarget = null
-                leadHeard = null
+                leadIn.forgetLeadIn()
                 letGoOfUsb(held.transport)
                 publishIdle()
             }
@@ -3981,7 +3934,7 @@ internal object BitPerfectOutput {
             capabilityResetGen++
             routeMemory.clear()
             routeExhausted = false
-            leadHeard = null
+            leadIn.forgetLeadIn()
             clearPlannedSkipsLocked()
             lastDetachNotifiedDeviceId = null
             autoReclaimedHoldDeviceId = null
