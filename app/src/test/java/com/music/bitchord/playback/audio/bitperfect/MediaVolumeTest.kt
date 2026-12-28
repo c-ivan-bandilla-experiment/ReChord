@@ -11,7 +11,7 @@ class MediaVolumeTest {
         // Android at 100% (150/150) when Direct USB was at 40% lowers once to 60/150.
         assertEquals(
             60,
-            BitPerfectOutput.resolveDirectHandbackTargetIndex(
+            DacVolumeControl.resolveDirectHandbackTargetIndex(
                 currentIndex = 150,
                 maxIndex = 150,
                 directLevel = 0.4f,
@@ -20,7 +20,7 @@ class MediaVolumeTest {
         )
         // Strictly lower-only: Android already quieter (30%) is never raised.
         assertNull(
-            BitPerfectOutput.resolveDirectHandbackTargetIndex(
+            DacVolumeControl.resolveDirectHandbackTargetIndex(
                 currentIndex = 45,
                 maxIndex = 150,
                 directLevel = 0.4f,
@@ -29,7 +29,7 @@ class MediaVolumeTest {
         )
         // Direct USB already at 100% leaves Android untouched.
         assertNull(
-            BitPerfectOutput.resolveDirectHandbackTargetIndex(
+            DacVolumeControl.resolveDirectHandbackTargetIndex(
                 currentIndex = 150,
                 maxIndex = 150,
                 directLevel = 1f,
@@ -38,7 +38,7 @@ class MediaVolumeTest {
         )
         // Fixed-volume Android endpoints are never touched.
         assertNull(
-            BitPerfectOutput.resolveDirectHandbackTargetIndex(
+            DacVolumeControl.resolveDirectHandbackTargetIndex(
                 currentIndex = 150,
                 maxIndex = 150,
                 directLevel = 0.4f,
@@ -48,7 +48,7 @@ class MediaVolumeTest {
         // Muted Direct USB (0%) softens Android from 100% down to 0.
         assertEquals(
             0,
-            BitPerfectOutput.resolveDirectHandbackTargetIndex(
+            DacVolumeControl.resolveDirectHandbackTargetIndex(
                 currentIndex = 150,
                 maxIndex = 150,
                 directLevel = 0f,
@@ -62,7 +62,7 @@ class MediaVolumeTest {
         // Fresh Android 14+ USB at 100% opens at true unity (1.0f), never 60%.
         assertEquals(
             1f,
-            BitPerfectOutput.resolveAndroidMixerInitialLevel(
+            DacVolumeControl.resolveAndroidMixerInitialLevel(
                 isVolumeFixed = false,
                 currentStreamVolume = 150,
                 maxStreamVolume = 150,
@@ -76,7 +76,7 @@ class MediaVolumeTest {
         // Live Android volume (e.g. 80%) is matched directly.
         assertEquals(
             0.8f,
-            BitPerfectOutput.resolveAndroidMixerInitialLevel(
+            DacVolumeControl.resolveAndroidMixerInitialLevel(
                 isVolumeFixed = false,
                 currentStreamVolume = 120,
                 maxStreamVolume = 150,
@@ -90,7 +90,7 @@ class MediaVolumeTest {
         // Muted Android stream stays muted (0f), never blasting at a default level.
         assertEquals(
             0f,
-            BitPerfectOutput.resolveAndroidMixerInitialLevel(
+            DacVolumeControl.resolveAndroidMixerInitialLevel(
                 isVolumeFixed = false,
                 currentStreamVolume = 90,
                 maxStreamVolume = 150,
@@ -104,7 +104,7 @@ class MediaVolumeTest {
         // Fixed-volume Android endpoints stay unity bit-exact (1.0f).
         assertEquals(
             1f,
-            BitPerfectOutput.resolveAndroidMixerInitialLevel(
+            DacVolumeControl.resolveAndroidMixerInitialLevel(
                 isVolumeFixed = true,
                 currentStreamVolume = 60,
                 maxStreamVolume = 150,
@@ -118,7 +118,7 @@ class MediaVolumeTest {
         // Switching from Direct USB (40%) -> ANDROID_MIXER while Android is at 100% caps down once to 40%.
         assertEquals(
             0.4f,
-            BitPerfectOutput.resolveAndroidMixerInitialLevel(
+            DacVolumeControl.resolveAndroidMixerInitialLevel(
                 isVolumeFixed = false,
                 currentStreamVolume = 150,
                 maxStreamVolume = 150,
@@ -132,7 +132,7 @@ class MediaVolumeTest {
         // Direct USB handoff cap is strictly lower-only (never raises Android's 25% up to 40%).
         assertEquals(
             0.25f,
-            BitPerfectOutput.resolveAndroidMixerInitialLevel(
+            DacVolumeControl.resolveAndroidMixerInitialLevel(
                 isVolumeFixed = false,
                 currentStreamVolume = 25,
                 maxStreamVolume = 100,
@@ -146,7 +146,7 @@ class MediaVolumeTest {
         // Explicit in-session ANDROID_MIXER drag persists across rate-change reopens while STREAM_MUSIC is unchanged.
         assertEquals(
             0.72f,
-            BitPerfectOutput.resolveAndroidMixerInitialLevel(
+            DacVolumeControl.resolveAndroidMixerInitialLevel(
                 isVolumeFixed = false,
                 currentStreamVolume = 150,
                 maxStreamVolume = 150,
@@ -160,7 +160,7 @@ class MediaVolumeTest {
         // External STREAM_MUSIC move overrides stale in-session level immediately.
         assertEquals(
             1f,
-            BitPerfectOutput.resolveAndroidMixerInitialLevel(
+            DacVolumeControl.resolveAndroidMixerInitialLevel(
                 isVolumeFixed = false,
                 currentStreamVolume = 150,
                 maxStreamVolume = 150,
@@ -174,7 +174,7 @@ class MediaVolumeTest {
         // Transient unsettled route (live stream unreadable) preserves in-session drag instead of jumping.
         assertEquals(
             0.72f,
-            BitPerfectOutput.resolveAndroidMixerInitialLevel(
+            DacVolumeControl.resolveAndroidMixerInitialLevel(
                 isVolumeFixed = false,
                 currentStreamVolume = null,
                 maxStreamVolume = null,
@@ -188,7 +188,7 @@ class MediaVolumeTest {
         // Unreadable live stream with no session or handoff fails safe at MEDIA_DEFAULT instead of 100%.
         assertEquals(
             DacMemory.MEDIA_DEFAULT,
-            BitPerfectOutput.resolveAndroidMixerInitialLevel(
+            DacVolumeControl.resolveAndroidMixerInitialLevel(
                 isVolumeFixed = false,
                 currentStreamVolume = null,
                 maxStreamVolume = null,
