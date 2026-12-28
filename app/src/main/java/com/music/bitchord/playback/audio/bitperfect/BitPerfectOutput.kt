@@ -843,6 +843,18 @@ internal object BitPerfectOutput {
         onEnded = { onDacReturnEnded?.invoke(it) },
     )
 
+    private val leadIn = LeadInSilence(lock = this) { dac ->
+        appContextForApprovals?.let { dacMemory(it).leadInMs(dac) }
+    }
+
+    private val routeFacts = RouteFacts(
+        capabilities = capabilities,
+        wiredProbe = wiredProbe,
+        mayUseHardwareVolume = ::mayUseHardwareVolume,
+        usbOptions = ::resolveUsbOptions,
+        dsdState = ::resolveDsdStateForDevice,
+    )
+
     /** The USB DAC attached now; null before the app's context is known. */
     private fun lookForReturnedDac(): DacReturnWait.Look? {
         val context = appContextForApprovals ?: return null
@@ -1109,14 +1121,6 @@ internal object BitPerfectOutput {
             else -> null
         }
     }
-
-    private val routeFacts = RouteFacts(
-        capabilities = capabilities,
-        wiredProbe = wiredProbe,
-        mayUseHardwareVolume = ::mayUseHardwareVolume,
-        usbOptions = ::resolveUsbOptions,
-        dsdState = ::resolveDsdStateForDevice,
-    )
 
     /** Gathers the facts the planner needs; details only for the outputs the mode can use. */
     private fun routingInputs(context: Context, audio: AudioManager, format: StreamFormat): RoutingInputs {
@@ -2435,10 +2439,6 @@ internal object BitPerfectOutput {
     }
 
     private const val MIN_UNSUPPORTED_WARMUP_MS = 1_500L
-
-    private val leadIn = LeadInSilence(lock = this) { dac ->
-        appContextForApprovals?.let { dacMemory(it).leadInMs(dac) }
-    }
 
     /** See [LeadInSilence.leadInChoice]. */
     val leadInChoice: StateFlow<Int?> get() = leadIn.leadInChoice
