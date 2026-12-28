@@ -1,6 +1,7 @@
 package com.music.bitchord.ui.screens
 
 import com.music.bitchord.ui.icons.SfIcons
+import com.music.bitchord.data.UserReadableErrors
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Column
@@ -165,7 +166,7 @@ fun SourcesScreen(
             val source = SourceRegistry.instance(config.id) ?: return@forEach
             health[config.id] = withContext(Dispatchers.IO) {
                 runCatching { source.health() }
-                    .getOrElse { SourceHealth.Unreachable(it.message ?: "Failed") }
+                    .getOrElse { SourceHealth.Unreachable(UserReadableErrors.format(it, "Could not reach source")) }
             }
             // An addon names itself, so the row takes that name rather than a
             // hostname — and rather than a field asking the user to make one up.
@@ -953,8 +954,11 @@ private fun SourceConfig.statusLine(health: SourceHealth?): String = when {
         health.detail,
         kind.labels.take(3).joinToString(" · "),
     ).joinToString(" · ")
-    health is SourceHealth.Rejected -> health.reason
-    health is SourceHealth.Unreachable -> stringResource(R.string.source_unreachable, health.reason)
+    health is SourceHealth.Rejected -> UserReadableErrors.cleanMessage(health.reason, "Source unavailable")
+    health is SourceHealth.Unreachable -> stringResource(
+        R.string.source_unreachable,
+        UserReadableErrors.cleanMessage(health.reason, "Could not reach source"),
+    )
     kind.needsServer || kind == SourceKind.QOBUZ -> stringResource(R.string.checking)
     else -> kind.labels.take(3).joinToString(" · ")
 }
@@ -1032,7 +1036,7 @@ internal fun SourceEditorAlert(
             // its server still be refusing every search.
             val health = withContext(Dispatchers.IO) {
                 runCatching { SourceRegistry.probeCandidate(found) }
-                    .getOrElse { SourceHealth.Unreachable(it.message ?: "Failed") }
+                    .getOrElse { SourceHealth.Unreachable(UserReadableErrors.format(it, "Could not reach source")) }
             }
             statusIsGood = health.isOk
             status = when (health) {
@@ -1041,8 +1045,8 @@ internal fun SourceEditorAlert(
                     found.kind.label,
                     health.detail,
                 ).joinToString(" · ")
-                is SourceHealth.Rejected -> health.reason
-                is SourceHealth.Unreachable -> health.reason
+                is SourceHealth.Rejected -> UserReadableErrors.cleanMessage(health.reason, "Source unavailable")
+                is SourceHealth.Unreachable -> UserReadableErrors.cleanMessage(health.reason, "Could not reach source")
             }
             busy = false
 

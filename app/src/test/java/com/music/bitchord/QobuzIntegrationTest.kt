@@ -382,13 +382,20 @@ class QobuzIntegrationTest {
     }
 
     @Test
-    fun `verifySession classifies 5xx as IOException, 401 and 403 as AuthException, and propagates geo-block`() =
+    fun `verifySession classifies 5xx and 403 as IOException, 401 as AuthException, sends token in header only, and propagates geo-block`() =
         runBlocking {
+            var capturedUrl: String? = null
+            var capturedTokenHeader: String? = null
+            var capturedAppIdHeader: String? = null
             fun clientReturning(code: Int, body: String): QobuzClient {
                 val http = OkHttpClient.Builder()
                     .addInterceptor { chain ->
+                        val req = chain.request()
+                        capturedUrl = req.url.toString()
+                        capturedTokenHeader = req.header("X-User-Auth-Token")
+                        capturedAppIdHeader = req.header("X-App-Id")
                         Response.Builder()
-                            .request(chain.request())
+                            .request(req)
                             .protocol(Protocol.HTTP_1_1)
                             .code(code)
                             .message("stub")
@@ -413,13 +420,28 @@ class QobuzIntegrationTest {
             } finally {
                 outageClient.release()
             }
+            assertFalse("Token must not appear in URL query", capturedUrl.orEmpty().contains(token))
+            assertFalse("App ID must not appear in URL query", capturedUrl.orEmpty().contains("app_id="))
+            assertEquals(token, capturedTokenHeader)
+            assertEquals("950096963", capturedAppIdHeader)
 
-            val rejectedClient = clientReturning(401, """{"message":"Invalid user_auth_token"}""")
+            val blockedClient = clientReturning(403, """{"message":"Forbidden"}""")
+            try {
+                blockedClient.verifySession(userAuthToken = token, customAppId = "950096963")
+                fail("Expected IOException for HTTP 403 (WAF/block must not trigger session expired)")
+            } catch (e: IOException) {
+                assertFalse("HTTP 403 must not throw QobuzAuthException", e is QobuzAuthException)
+                assertEquals("Temporarily blocked by Qobuz — try again later", e.message)
+            } finally {
+                blockedClient.release()
+            }
+
+            val rejectedClient = clientReturning(401, """{"message":"User authentication is required (Root=1-6b3179bd-3a1d)"}""")
             try {
                 rejectedClient.verifySession(userAuthToken = token, customAppId = "950096963")
                 fail("Expected QobuzAuthException for HTTP 401")
-            } catch (_: QobuzAuthException) {
-                // Expected auth rejection
+            } catch (e: QobuzAuthException) {
+                assertEquals("Session expired — sign in again", e.message)
             } finally {
                 rejectedClient.release()
             }
@@ -474,4 +496,60 @@ class QobuzIntegrationTest {
 
         override suspend fun stream(trackId: String, request: StreamRequest): SourceStream? = stream
     }
+
+    @Test
+    fun `QobuzSource health caches Ok for 10 min, clears on trimMemory, and never caches errors`() =
+        runBlocking {
+            var nowMs = 1_000_000L
+            var calls = 0
+            var nextCode = 200
+            val okJson = """{"id":42,"display_name":"Listener","credential":{"label":"Studio","parameters":{"lossy_streaming":true,"lossless_streaming":true}}}"""
+            val http = OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    calls++
+                    val body = if (nextCode == 200) okJson else """{"message":"Service unavailable"}"""
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(nextCode)
+                        .message("stub")
+                        .body(body.toResponseBody("application/json".toMediaType()))
+                        .build()
+                }
+                .build()
+            val client = QobuzClient(
+                httpClient = http,
+                appCredentialsProvider = { QobuzAppCredentials("950096963", "0123456789abcdef0123456789abcdef") },
+                saveAppCredentials = {},
+            )
+            val source = com.music.bitchord.data.sources.QobuzSource(
+                config = com.music.bitchord.data.sources.SourceConfig(id = "qobuz", kind = SourceKind.QOBUZ, enabled = true),
+                client = client,
+                clockMs = { nowMs },
+                tokenProvider = { "valid_qobuz_token_1234567890" },
+            )
+            try {
+                assertTrue(source.health() is SourceHealth.Ok)
+                assertEquals(1, calls)
+
+                nowMs += 5L * 60L * 1000L
+                assertTrue(source.health() is SourceHealth.Ok)
+                assertEquals(1, calls)
+
+                source.trimMemory()
+                assertTrue(source.health() is SourceHealth.Ok)
+                assertEquals(2, calls)
+
+                nowMs += 11L * 60L * 1000L
+                nextCode = 503
+                assertTrue(source.health() is SourceHealth.Unreachable)
+                assertEquals(3, calls)
+
+                nextCode = 200
+                assertTrue(source.health() is SourceHealth.Ok)
+                assertEquals(4, calls)
+            } finally {
+                source.release()
+            }
+        }
 }

@@ -3,6 +3,7 @@ package com.music.bitchord.data.sources.qobuz
 import com.music.bitchord.auth.QobuzAuth
 import com.music.bitchord.data.Http
 import com.music.bitchord.data.TrackLog
+import com.music.bitchord.data.UserReadableErrors
 import com.music.bitchord.data.sources.module.SharedCalls
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -125,8 +126,6 @@ class QobuzClient(
             ?: throw IllegalStateException("Could not determine Qobuz app ID. Try signing in again.")
 
         val urlBuilder = "$API_BASE/user/get".toHttpUrl().newBuilder()
-            .addQueryParameter("app_id", resolvedAppId)
-            .addQueryParameter("user_auth_token", cleanToken)
         if (!userId.isNullOrBlank()) {
             urlBuilder.addQueryParameter("user_id", userId.trim())
         }
@@ -147,13 +146,16 @@ class QobuzClient(
                     TrackLog.w(TAG, "Qobuz user/get failed: HTTP ${response.code} ${apiMessage.orEmpty()}".trim())
                     when {
                         isGeoBlockedResponse(response.code, body, apiMessage) -> throw QobuzGeoBlockedException(
-                            apiMessage ?: "Qobuz is unavailable in this region (HTTP ${response.code}). A VPN may be required.",
+                            "Qobuz is unavailable in this region. A VPN may be required.",
                         )
-                        response.code == 401 || response.code == 403 -> throw QobuzAuthException(
-                            apiMessage ?: "Qobuz session expired or token is invalid (HTTP ${response.code})",
+                        response.code == 401 -> throw QobuzAuthException(
+                            UserReadableErrors.cleanMessage(apiMessage, "Session expired — sign in again"),
+                        )
+                        response.code == 403 -> throw IOException(
+                            "Temporarily blocked by Qobuz — try again later",
                         )
                         else -> throw IOException(
-                            apiMessage ?: "Qobuz account check failed (HTTP ${response.code})",
+                            UserReadableErrors.cleanMessage(apiMessage, "Could not reach Qobuz"),
                         )
                     }
                 }
@@ -355,15 +357,15 @@ class QobuzClient(
                     .addQueryParameter("extra", "tracks")
                     .addQueryParameter("limit", pageSize.toString())
                     .addQueryParameter("offset", offset.toString())
-                    .addQueryParameter("app_id", creds.appId)
-                if (!token.isNullOrBlank()) {
-                    urlBuilder.addQueryParameter("user_auth_token", token)
-                }
-                val request = Request.Builder()
+                val requestBuilder = Request.Builder()
                     .url(urlBuilder.build())
+                    .header("X-App-Id", creds.appId)
                     .header("User-Agent", USER_AGENT)
                     .header("Accept", "application/json")
-                    .build()
+                if (!token.isNullOrBlank()) {
+                    requestBuilder.header("X-User-Auth-Token", token)
+                }
+                val request = requestBuilder.build()
 
                 val body = httpClient.newCall(request).execute().use { response ->
                     val payload = response.body?.string().orEmpty()

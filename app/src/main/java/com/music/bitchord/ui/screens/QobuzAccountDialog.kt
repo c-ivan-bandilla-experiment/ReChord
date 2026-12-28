@@ -19,6 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.bitchord.R
 import com.music.bitchord.auth.QobuzAuth
+import com.music.bitchord.data.UserReadableErrors
 import com.music.bitchord.data.sources.SourceRegistry
 import com.music.bitchord.data.sources.qobuz.QobuzClient
 import com.music.bitchord.data.sources.qobuz.QobuzGeoBlockedException
@@ -116,6 +118,21 @@ internal fun QobuzAccountDialog(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenWebLogin()
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.qobuz_sign_in_again),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 } else {
                     Text(
                         text = stringResource(R.string.qobuz_vpn_regional_note),
@@ -290,7 +307,7 @@ internal fun QobuzAccountDialog(
                             } catch (e: QobuzGeoBlockedException) {
                                 errorMessage = e.message?.takeIf { it.isNotBlank() } ?: geoBlockedHint
                             } catch (e: Exception) {
-                                errorMessage = e.message ?: "Could not sign in to Qobuz"
+                                errorMessage = UserReadableErrors.format(e, "Could not sign in to Qobuz")
                             } finally {
                                 client.release()
                                 busy = false

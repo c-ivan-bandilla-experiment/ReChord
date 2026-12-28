@@ -1,6 +1,7 @@
 package com.music.bitchord.auth
 
 import android.content.Context
+import com.music.bitchord.data.TrackLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -128,6 +129,7 @@ object QobuzAuth {
         val token = com.music.bitchord.data.sources.qobuz.QobuzClient.normalizeAuthToken(rawToken)
         if (rawToken != null && token == null) {
             // Auto-heal corrupt placeholder token ("null", "undefined", quotes) saved by an earlier build.
+            TrackLog.w("BitChord", "Qobuz: cleared corrupt stored auth token")
             authStore.clearQobuzSession(clearAppCredentials = false)
         }
         val hasApp = !authStore.qobuzAppId.isNullOrBlank() && !authStore.qobuzAppSecret.isNullOrBlank()

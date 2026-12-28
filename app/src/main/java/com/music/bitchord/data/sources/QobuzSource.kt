@@ -2,6 +2,7 @@ package com.music.bitchord.data.sources
 
 import com.music.bitchord.auth.QobuzAuth
 import com.music.bitchord.data.TrackLog
+import com.music.bitchord.data.UserReadableErrors
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.sources.addon.AddonQualityOption
 import com.music.bitchord.data.sources.qobuz.QobuzAuthException
@@ -28,7 +29,18 @@ import kotlin.math.roundToInt
 class QobuzSource(
     override val config: SourceConfig,
     private val client: QobuzClient = QobuzClient(),
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val tokenProvider: () -> String? = { QobuzAuth.userAuthToken },
 ) : MusicSource, SourceRegistry.ConfigBacked {
+
+    private data class CachedHealth(
+        val token: String,
+        val result: SourceHealth.Ok,
+        val cachedAtMs: Long,
+    )
+
+    @Volatile
+    private var cachedHealth: CachedHealth? = null
 
     override val configId: String get() = config.id
     override val kind: SourceKind get() = SourceKind.QOBUZ
@@ -41,9 +53,16 @@ class QobuzSource(
     )
 
     override suspend fun health(): SourceHealth = withContext(Dispatchers.IO) {
-        val token = QobuzAuth.userAuthToken
+        val token = tokenProvider()
         if (token.isNullOrBlank()) {
+            cachedHealth = null
             return@withContext SourceHealth.Rejected("Not signed in")
+        }
+        val now = clockMs()
+        cachedHealth?.let { cached ->
+            if (cached.token == token && now - cached.cachedAtMs in 0L until HEALTH_CACHE_TTL_MS) {
+                return@withContext cached.result
+            }
         }
         try {
             val user = client.verifySession(
@@ -57,6 +76,7 @@ class QobuzSource(
                 canStream = user.canStreamFullTracks,
             )
             if (!user.canStreamFullTracks) {
+                cachedHealth = null
                 return@withContext SourceHealth.Rejected(
                     "Signed in (${user.bestName}) · No active streaming subscription (30s previews skipped)",
                 )
@@ -65,16 +85,20 @@ class QobuzSource(
                 user.bestName,
                 user.subscriptionLabel,
             ).joinToString(" · ")
-            SourceHealth.Ok(detail.ifBlank { null })
+            SourceHealth.Ok(detail.ifBlank { null }).also { ok ->
+                cachedHealth = CachedHealth(token = token, result = ok, cachedAtMs = clockMs())
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: QobuzAuthException) {
-            SourceHealth.Rejected(e.message ?: "Qobuz session expired — sign in again")
+            cachedHealth = null
+            SourceHealth.Rejected(UserReadableErrors.format(e, "Session expired — sign in again"))
         } catch (e: QobuzGeoBlockedException) {
-            SourceHealth.Unreachable(e.message ?: "Unavailable in this region (VPN may be required)")
+            cachedHealth = null
+            SourceHealth.Unreachable(UserReadableErrors.format(e, "Unavailable in this region (VPN may be required)"))
         } catch (e: Exception) {
             TrackLog.w(TAG, "Qobuz health check failed: ${e.message}")
-            SourceHealth.Unreachable(e.message ?: "Could not reach Qobuz")
+            SourceHealth.Unreachable(UserReadableErrors.format(e, "Could not reach Qobuz"))
         }
     }
 
@@ -130,11 +154,13 @@ class QobuzSource(
     fun clearCompletedCalls() = client.clearCompletedCalls()
 
     fun trimMemory() {
+        cachedHealth = null
         trackCache.clear()
         client.trimMemory()
     }
 
     fun release() {
+        cachedHealth = null
         trackCache.clear()
         client.release()
     }
@@ -142,6 +168,7 @@ class QobuzSource(
     companion object {
         private const val TAG = "BitChord"
         private const val MAX_CACHED_TRACKS = 256
+        private const val HEALTH_CACHE_TTL_MS = 10L * 60L * 1000L
 
         val QUALITY_OPTIONS: List<AddonQualityOption> = QobuzQualityTier.entries.map { tier ->
             AddonQualityOption(value = tier.optionValue, label = tier.label)
