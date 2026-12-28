@@ -17,7 +17,7 @@ globs: "app/src/main/java/com/music/bitchord/playback/**/*.kt, app/src/main/java
 | :--- | :--- |
 | **Settings & Backup Prefs** | `app/.../data/settings/AppSettings.kt` (`exportPrefs()` / `importPrefs()` / `DEVICE_LOCAL`) |
 | **Player Cross-Module Contract** | `sharedUi/.../ui/player/PlayerHost.kt`, `PlayerState.kt` ↔ `app/.../ui/player/AndroidPlayerHost.kt` |
-| **Playback Routing & USB DAC** | `app/.../playback/output/OutputCoordinator.kt` → `OutputRouter.kt` → `bitperfect/BitPerfectOutput.kt`, `usb/UsbdacSessionHost.kt` |
+| **Playback Routing & USB DAC** | `app/.../playback/output/OutputCoordinator.kt` → `OutputRouter.kt` → `bitperfect/BitPerfectOutput.kt` (parts: `RouteFacts`, `WiredDacProbe`, `DacCapabilityStore`, `FixedVolumeApproval`, `DacReturnWait`, `LeadInSilence`, `DacVolumeControl`), `usb/UsbdacSessionHost.kt` |
 | **Audio Sources & Auth** | `app/.../data/sources/SourceRegistry.kt`, `SourceResolver.kt`, `auth/AuthStore.kt` |
 | **Local Artwork Negative Cache** | `app/.../data/LocalArtworkDecoder.kt` ↔ `LocalArtworkNegativeCache.kt` (`revision` `StateFlow`) ↔ `LocalArtwork.kt` |
 | **Queue Persistence & Isolation** | `app/.../playback/queue/QueueStore.kt`, `SessionQueue.kt` (`LOCAL_ONLY` vs `ONLINE_AND_LOCAL`) |

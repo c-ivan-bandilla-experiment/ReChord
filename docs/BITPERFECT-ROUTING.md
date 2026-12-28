@@ -11,8 +11,19 @@ Start here before changing which output a track uses. Code lives in `app/src/mai
 | `route/OutputSupervisor` | One per sink: walks the plan, never retries a failed candidate within a stream, apart from the fresh claims `UsbRetryPolicy` gives Direct USB. |
 | `route/DeviceProfiles` | Per-device quirks as data (depth order, progress timeout). |
 | `BitPerfectOutput` | Gathers device facts, opens the chosen candidate, publishes status and volume. |
+| `BitPerfectOutputs` | What a sink may ask of `BitPerfectOutput`; tests stand in for it. |
+| `RouteFacts` | Reads what each attached output offers for a stream. |
+| `WiredDacProbe` | Asks Android once what the internal or wired DAC can do, and saves it. |
+| `DacCapabilityStore` | What Direct USB learned about each DAC: formats, working depth, volume control. |
+| `BlockReasonRules` | Why Bit-Perfect is not playing, from given facts. |
+| `FixedVolumeApproval` | The listener's permission for a DAC without a volume control. |
+| `DacReturnWait` | The silent wait for a DAC that dropped off USB. |
+| `LeadInSilence` | When a DAC gets silence before the music. |
+| `DacVolumeControl` | The volume of the open output and the step down at a handback. |
 | `BitPerfectAudioSink` | Holds decoded PCM until the device confirms it; replays it into the next candidate. |
 | `BitPerfectRoutingSink` | Hands the retained PCM to normal output once no candidate is left. |
+
+`RouteFacts` to `DacVolumeControl` are parts of `BitPerfectOutput`. Those with state share its monitor (passed in as `lock`); none has a lock of its own. What they need comes in through their constructor. Callers keep using `BitPerfectOutput`.
 
 Transports open exactly the candidate they are given. Add no fallback inside one.
 

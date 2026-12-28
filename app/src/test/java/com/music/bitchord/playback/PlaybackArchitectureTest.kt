@@ -63,7 +63,32 @@ class PlaybackArchitectureTest {
         )
     }
 
+    /** Its parts were moved out one by one; what is new belongs in one of them, or in its own. */
+    @Test
+    fun theDacOwnerOnlyGetsSmaller() {
+        val lines = File(playback, "audio/bitperfect/BitPerfectOutput.kt").readLines().size
+        assertTrue(
+            "BitPerfectOutput.kt has $lines lines. Put new behaviour in its own unit; " +
+                "lower the budget when the file shrinks.",
+            lines <= DAC_OWNER_LINE_BUDGET,
+        )
+    }
+
+    /** The parts share the owner's lock. One of their own could deadlock with it. */
+    @Test
+    fun thePartsOfTheDacOwnerHaveNoLockOfTheirOwn() {
+        val parts = listOf(
+            "LeadInSilence", "DacCapabilityStore", "WiredDacProbe", "RouteFacts",
+            "FixedVolumeApproval", "DacReturnWait", "DacVolumeControl",
+        )
+        for (part in parts) {
+            val code = File(playback, "audio/bitperfect/$part.kt").code()
+            assertTrue(part, code.none { "@Synchronized" in it || "synchronized(this" in it || "= Any()" in it })
+        }
+    }
+
     private companion object {
         const val SERVICE_LINE_BUDGET = 2_550
+        const val DAC_OWNER_LINE_BUDGET = 3_048
     }
 }
