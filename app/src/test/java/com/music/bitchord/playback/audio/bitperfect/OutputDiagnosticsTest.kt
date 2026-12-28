@@ -173,7 +173,7 @@ class OutputDiagnosticsTest {
             skips: List<SkipReason> = emptyList(),
             exact: Boolean = false,
             dacLimited: Boolean = false,
-        ) = BitPerfectOutput.resolveBlockReason(
+        ) = BlockReasonRules.resolveBlockReason(
             configuredMode = configured,
             dolbyAtmos = dolbyAtmos,
             effectiveMode = effective,
@@ -317,7 +317,7 @@ class OutputDiagnosticsTest {
         )
         // Active remote speaker (Cast / Wear OS Watch Speaker) suppresses Direct USB waiting banners.
         assertNull(
-            BitPerfectOutput.resolveBlockReason(
+            BlockReasonRules.resolveBlockReason(
                 configuredMode = BitPerfectMode.USB_DIRECT,
                 dolbyAtmos = false,
                 effectiveMode = BitPerfectMode.OFF,
@@ -352,7 +352,7 @@ class OutputDiagnosticsTest {
         )
         assertEquals(
             emptyList<SkipReason>(),
-            BitPerfectOutput.filterPlanSkipsForBlockReason(
+            BlockReasonRules.filterPlanSkipsForBlockReason(
                 mode = BitPerfectMode.USB_ANDROID,
                 plan = emptyAndroidPlan,
                 androidMixerConverted = false,
@@ -360,7 +360,7 @@ class OutputDiagnosticsTest {
         )
         assertEquals(
             listOf(SkipReason.UNSUPPORTED, SkipReason.UNSUPPORTED),
-            BitPerfectOutput.filterPlanSkipsForBlockReason(
+            BlockReasonRules.filterPlanSkipsForBlockReason(
                 mode = BitPerfectMode.USB_ANDROID,
                 plan = emptyAndroidPlan,
                 androidMixerConverted = true,
@@ -372,7 +372,7 @@ class OutputDiagnosticsTest {
         )
         assertEquals(
             listOf(SkipReason.FAILED),
-            BitPerfectOutput.filterPlanSkipsForBlockReason(
+            BlockReasonRules.filterPlanSkipsForBlockReason(
                 mode = BitPerfectMode.USB_ANDROID,
                 plan = failedAndroidPlan,
                 androidMixerConverted = false,
@@ -383,14 +383,14 @@ class OutputDiagnosticsTest {
     @Test
     fun visibleBlockReasonSuppressesPerTrackReasonsWhenIdleAndPreservesSetupGates() {
         assertNull(
-            BitPerfectOutput.visibleBlockReason(
+            BlockReasonRules.visibleBlockReason(
                 reason = DirectUsbBlockReason.UNSUPPORTED_FORMAT,
                 bitPerfectMode = BitPerfectMode.USB_DIRECT,
                 hasActiveTrack = false,
             ),
         )
         assertNull(
-            BitPerfectOutput.visibleBlockReason(
+            BlockReasonRules.visibleBlockReason(
                 reason = DirectUsbBlockReason.MULTICHANNEL,
                 bitPerfectMode = BitPerfectMode.USB_DIRECT,
                 hasActiveTrack = false,
@@ -398,7 +398,7 @@ class OutputDiagnosticsTest {
         )
         assertEquals(
             DirectUsbBlockReason.UNSUPPORTED_FORMAT,
-            BitPerfectOutput.visibleBlockReason(
+            BlockReasonRules.visibleBlockReason(
                 reason = DirectUsbBlockReason.UNSUPPORTED_FORMAT,
                 bitPerfectMode = BitPerfectMode.USB_DIRECT,
                 hasActiveTrack = true,
@@ -406,14 +406,14 @@ class OutputDiagnosticsTest {
         )
         assertEquals(
             DirectUsbBlockReason.PERMISSION_NEEDED,
-            BitPerfectOutput.visibleBlockReason(
+            BlockReasonRules.visibleBlockReason(
                 reason = DirectUsbBlockReason.PERMISSION_NEEDED,
                 bitPerfectMode = BitPerfectMode.USB_DIRECT,
                 hasActiveTrack = false,
             ),
         )
         assertNull(
-            BitPerfectOutput.visibleBlockReason(
+            BlockReasonRules.visibleBlockReason(
                 reason = DirectUsbBlockReason.PERMISSION_NEEDED,
                 bitPerfectMode = BitPerfectMode.OFF,
                 hasActiveTrack = true,
@@ -424,7 +424,7 @@ class OutputDiagnosticsTest {
     @Test
     fun shouldClearPlannedSkipsPreservesMatchingFreshPlanAndClearsOnModeOrUsbChange() {
         assertFalse(
-            BitPerfectOutput.shouldClearPlannedSkips(
+            BlockReasonRules.shouldClearPlannedSkips(
                 plannedMode = null,
                 plannedAndroidUsbId = null,
                 currentMode = BitPerfectMode.USB_DIRECT,
@@ -433,7 +433,7 @@ class OutputDiagnosticsTest {
         )
         // Fresh plan for USB_ANDROID id=7 must NOT be erased by a later refreshReady() with the same mode/id
         assertFalse(
-            BitPerfectOutput.shouldClearPlannedSkips(
+            BlockReasonRules.shouldClearPlannedSkips(
                 plannedMode = BitPerfectMode.USB_ANDROID,
                 plannedAndroidUsbId = 7,
                 currentMode = BitPerfectMode.USB_ANDROID,
@@ -442,7 +442,7 @@ class OutputDiagnosticsTest {
         )
         // Switching mode clears stale skips
         assertTrue(
-            BitPerfectOutput.shouldClearPlannedSkips(
+            BlockReasonRules.shouldClearPlannedSkips(
                 plannedMode = BitPerfectMode.USB_DIRECT,
                 plannedAndroidUsbId = null,
                 currentMode = BitPerfectMode.USB_ANDROID,
@@ -451,7 +451,7 @@ class OutputDiagnosticsTest {
         )
         // Different Android USB device id clears stale skips
         assertTrue(
-            BitPerfectOutput.shouldClearPlannedSkips(
+            BlockReasonRules.shouldClearPlannedSkips(
                 plannedMode = BitPerfectMode.USB_ANDROID,
                 plannedAndroidUsbId = 7,
                 currentMode = BitPerfectMode.USB_ANDROID,
