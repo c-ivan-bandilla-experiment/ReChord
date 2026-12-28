@@ -44,10 +44,7 @@ import com.music.bitchord.playback.audio.bitperfect.route.UsbDirectSnapshot
 import com.music.bitchord.playback.audio.bitperfect.route.WiredSnapshot
 import com.music.bitchord.playback.audio.bitperfect.usb.DacReturnWindow
 import com.music.bitchord.playback.audio.bitperfect.usb.HardwareVolume
-import com.music.bitchord.playback.audio.bitperfect.usb.HardwareVolumeFacts
 import com.music.bitchord.playback.audio.bitperfect.usb.ExactPcmSupport
-import com.music.bitchord.playback.audio.bitperfect.usb.PersistedDsdCapabilities
-import com.music.bitchord.playback.audio.bitperfect.usb.PersistedPcmCapabilities
 import com.music.bitchord.playback.audio.bitperfect.usb.UsbDirectDevices
 import com.music.bitchord.playback.audio.bitperfect.usb.UsbFailureClass
 import com.music.bitchord.playback.audio.bitperfect.usb.UsbRetryPolicy
@@ -248,13 +245,10 @@ internal object BitPerfectOutput {
     private var lastAndroidUsbId: Int? = null
     @Volatile private var effectiveMode: BitPerfectMode = BitPerfectMode.OFF
 
-    private const val CAPABILITY_PREFS = "rechord_dac_capabilities"
+    private val capabilities = DacCapabilityStore(lock = this) { appContextForApprovals }
     private const val WIRED_CAP_PREFIX = "wired_v2_"
     private const val LEGACY_WIRED_CAP_PREFIX = "wired_"
     private const val MEMORY_PREFS = "rechord_dac_memory"
-    private const val LEGACY_VOLUME_PREFIX = "usb_sw_vol_"
-    private const val USB_DSD_CAP_PREFIX = "usb_dsd_"
-    private const val USB_PCM_CAP_PREFIX = "usb_pcm_"
     private val probeExecutor = Executors.newSingleThreadExecutor { Thread(it, "ReChord-DAC-probe") }
 
     internal data class WiredCapabilities(
@@ -266,7 +260,6 @@ internal object BitPerfectOutput {
     @Volatile private var wiredCapabilities: WiredCapabilities? = null
     @Volatile private var probingWiredKey: String? = null
     private var wiredProbeGeneration: Long = 0L
-    @Volatile private var capabilityResetGen: Long = 0L
 
     /** Clears wired route-memory entries so a mode change re-evaluates without wiping probed capabilities. */
     @Synchronized
@@ -285,7 +278,7 @@ internal object BitPerfectOutput {
         routeMemory.invalidate { it.attachment.startsWith(WIRED_ATTACHMENT) }
         wiredMixerOnly.clear()
         routeExhausted = false
-        val prefs = context.applicationContext.getSharedPreferences(CAPABILITY_PREFS, Context.MODE_PRIVATE)
+        val prefs = context.applicationContext.getSharedPreferences(DacCapabilityStore.CAPABILITY_PREFS, Context.MODE_PRIVATE)
         val staleKeys = prefs.all.keys.filter {
             it.startsWith(WIRED_CAP_PREFIX) || it.startsWith(LEGACY_WIRED_CAP_PREFIX)
         }
@@ -312,7 +305,7 @@ internal object BitPerfectOutput {
     }
 
     private fun loadWiredCapabilities(context: Context, key: String): WiredCapabilities? {
-        val encoded = context.getSharedPreferences(CAPABILITY_PREFS, Context.MODE_PRIVATE)
+        val encoded = context.getSharedPreferences(DacCapabilityStore.CAPABILITY_PREFS, Context.MODE_PRIVATE)
             .getString("$WIRED_CAP_PREFIX$key", null) ?: return null
         var aaudio = false
         val rates = LinkedHashMap<Int, Set<Int>>()
@@ -335,7 +328,7 @@ internal object BitPerfectOutput {
                 append(';').append(rate).append(':').append(depths.joinToString(","))
             }
         }
-        context.getSharedPreferences(CAPABILITY_PREFS, Context.MODE_PRIVATE).edit()
+        context.getSharedPreferences(DacCapabilityStore.CAPABILITY_PREFS, Context.MODE_PRIVATE).edit()
             .putString("$WIRED_CAP_PREFIX${caps.key}", encoded)
             .remove("$LEGACY_WIRED_CAP_PREFIX${caps.key}")
             .apply()
@@ -902,17 +895,9 @@ internal object BitPerfectOutput {
     val fixedVolumeApprovalRequest: StateFlow<FixedVolumeDevice?> = _fixedVolumeApprovalRequest.asStateFlow()
     private var declinedDuringAttachment: String? = null
 
-    private fun deviceKey(device: UsbDevice): String {
-        // A serial distinguishes two identical models when Android exposes it.
-        // Otherwise permission is remembered per USB model, not transient deviceId.
-        val serial = runCatching { device.serialNumber }.getOrNull().orEmpty()
-        return "${device.vendorId}:${device.productId}:${device.manufacturerName.orEmpty()}:" +
-            "${device.productName.orEmpty()}:$serial"
-    }
-
     private fun isFixedVolumeApproved(context: Context, device: UsbDevice): Boolean =
         context.getSharedPreferences(FIXED_VOLUME_PREFS, Context.MODE_PRIVATE)
-            .getBoolean(deviceKey(device), false)
+            .getBoolean(capabilities.deviceKey(device), false)
 
     private fun refreshFixedVolumeDevice(context: Context, device: UsbDevice?) {
         if (device == null) {
@@ -922,9 +907,9 @@ internal object BitPerfectOutput {
             declinedDuringAttachment = null
             return
         }
-        val key = deviceKey(device)
+        val key = capabilities.deviceKey(device)
         val approved = isFixedVolumeApproved(context, device)
-        val hardwareVolume = knownHardwareVolume(context, device)
+        val hardwareVolume = capabilities.knownHardwareVolume(context, device)
         val info = FixedVolumeDevice(
             key,
             device.productName?.takeIf(String::isNotBlank) ?: "USB DAC",
@@ -947,32 +932,12 @@ internal object BitPerfectOutput {
     private fun wantsSoftwareVolume(context: Context, device: UsbDevice): Boolean =
         AppSettings.usbSoftwareVolume.value || choseSoftwareVolume(context, device)
 
-    private fun hardwareVolumeFacts(context: Context) = HardwareVolumeFacts(
-        object : HardwareVolumeFacts.Store {
-            private val prefs = context.applicationContext
-                .getSharedPreferences(CAPABILITY_PREFS, Context.MODE_PRIVATE)
-
-            override fun flag(key: String) = if (prefs.contains(key)) prefs.getBoolean(key, false) else null
-            override fun version(key: String) = if (prefs.contains(key)) prefs.getInt(key, 0) else null
-            override fun putFlag(key: String, value: Boolean) = prefs.edit().putBoolean(key, value).apply()
-            override fun putVersion(key: String, value: Int) = prefs.edit().putInt(key, value).apply()
-            override fun remove(key: String) = prefs.edit().remove(key).apply()
-        },
-        appVersion = BuildConfig.VERSION_CODE,
-    )
-
-    private fun knownHardwareVolume(context: Context, device: UsbDevice): HardwareVolume =
-        hardwareVolumeFacts(context).known(
-            deviceKey(device),
-            reported = UsbdacSessionHost.cachedCapabilities(device.deviceId)?.hasHardwareVolume,
-        )
-
     /**
      * Whether Direct USB may count on the DAC's own volume control. A DAC never opened before is
      * taken to have one: its first open finds out, and asks for approval without one.
      */
     private fun mayUseHardwareVolume(context: Context, device: UsbDevice): Boolean =
-        !choseSoftwareVolume(context, device) && when (knownHardwareVolume(context, device)) {
+        !choseSoftwareVolume(context, device) && when (capabilities.knownHardwareVolume(context, device)) {
             HardwareVolume.USABLE, HardwareVolume.UNKNOWN -> true
             HardwareVolume.MISSING, HardwareVolume.UNUSABLE -> false
         }
@@ -999,7 +964,7 @@ internal object BitPerfectOutput {
     /** Explicit approval, once per connected DAC, after a warning dialog. */
     fun approveFixedVolume(context: Context) {
         val device = UsbDirectDevices.manager(context)?.let(UsbDirectDevices::audioDevice) ?: return
-        val key = deviceKey(device)
+        val key = capabilities.deviceKey(device)
         val request = _fixedVolumeApprovalRequest.value
         if (request != null && request.key != key) return
         context.getSharedPreferences(FIXED_VOLUME_PREFS, Context.MODE_PRIVATE).edit()
@@ -1030,7 +995,7 @@ internal object BitPerfectOutput {
     fun revokeFixedVolume(context: Context) {
         val device = UsbDirectDevices.manager(context)?.let(UsbDirectDevices::audioDevice) ?: return
         context.getSharedPreferences(FIXED_VOLUME_PREFS, Context.MODE_PRIVATE).edit()
-            .remove(deviceKey(device)).apply()
+            .remove(capabilities.deviceKey(device)).apply()
         refreshReady(context)
         UsbDirectDevices.onChanged?.invoke()
     }
@@ -1533,7 +1498,7 @@ internal object BitPerfectOutput {
             )
         }
         val options = resolveUsbOptions(context, device)
-        val persistedPcm = loadPersistedPcmCapabilities(context, device, options.compatibilityMode)
+        val persistedPcm = capabilities.loadPersistedPcmCapabilities(context, device, options.compatibilityMode)
         val allowUac3Legacy = !UsbdacSessionHost.isUac3LegacyRejected(
             device.deviceId,
             format.sampleRate,
@@ -1949,14 +1914,10 @@ internal object BitPerfectOutput {
                 if (options.dsdMode == UsbDsdMode.PCM) return@synchronized null
                 if (UsbdacSessionHost.cachedCapabilities(device.deviceId) != null) return@synchronized null
                 if (UsbdacSessionHost.isProbeCoolingDown(device.deviceId)) return@synchronized null
-                val devKey = deviceKey(device)
-                val persisted = context.getSharedPreferences(CAPABILITY_PREFS, Context.MODE_PRIVATE)
-                    .getString("$USB_DSD_CAP_PREFIX$devKey", null)
-                    ?.let(PersistedDsdCapabilities::decode)
-                if (persisted != null && persisted.compatibilityMode == options.compatibilityMode) {
+                if (capabilities.loadPersistedDsdCapabilities(context, device, options.compatibilityMode) != null) {
                     return@synchronized null
                 }
-                Triple(device, capabilityResetGen, options)
+                Triple(device, capabilities.capabilityResetGen, options)
             } ?: return
             val (device, capGen, options) = probeTarget
             val probed = UsbdacSessionHost.probeCapabilitiesOnce(context, device, options)
@@ -1964,7 +1925,7 @@ internal object BitPerfectOutput {
             // AudioTrack waits for Android to re-attach the DAC instead of playing on speaker.
             handback.start(UsbHandback.FAILED_CLAIM_SETTLE_MS)
             if (probed == null) return
-            persistUsbCapabilities(
+            capabilities.persistUsbCapabilities(
                 context = context,
                 device = device,
                 capabilities = probed,
@@ -1973,134 +1934,6 @@ internal object BitPerfectOutput {
                 compatibilityMode = options.compatibilityMode,
                 expectedResetGen = capGen,
             )
-        }
-    }
-
-    /**
-     * Lightweight deterministic fingerprint of [device]'s Android USB interface/endpoint descriptors
-     * (zero USB I/O). Automatically invalidates persisted PCM capabilities if a dongle switches
-     * physical UAC1 <-> UAC2 mode or updates descriptors while keeping the same VID:PID.
-     */
-    private fun usbDescriptorSignature(device: UsbDevice): String {
-        var hash = -0x340d631b7bdddcdbL // FNV-1a 64-bit offset basis
-        fun mix(v: Int) {
-            hash = (hash xor (v.toLong() and 0xffffffffL)) * 0x100000001b3L
-        }
-        mix(device.configurationCount)
-        mix(device.interfaceCount)
-        for (i in 0 until device.interfaceCount) {
-            val iface = device.getInterface(i)
-            mix(iface.id)
-            mix(iface.alternateSetting)
-            mix(iface.interfaceClass)
-            mix(iface.interfaceSubclass)
-            mix(iface.interfaceProtocol)
-            mix(iface.endpointCount)
-            for (e in 0 until iface.endpointCount) {
-                val ep = iface.getEndpoint(e)
-                mix(ep.address)
-                mix(ep.type)
-                mix(ep.maxPacketSize)
-                mix(ep.interval)
-            }
-        }
-        return java.lang.Long.toHexString(hash)
-    }
-
-    private fun loadPersistedPcmCapabilities(
-        context: Context,
-        device: UsbDevice,
-        compatibilityMode: UsbCompatibilityMode,
-    ): PersistedPcmCapabilities? {
-        val devKey = deviceKey(device)
-        val expectedSig = usbDescriptorSignature(device)
-        return context.getSharedPreferences(CAPABILITY_PREFS, Context.MODE_PRIVATE)
-            .getString("$USB_PCM_CAP_PREFIX$devKey", null)
-            ?.let(PersistedPcmCapabilities::decode)
-            ?.takeIf {
-                it.compatibilityMode == compatibilityMode &&
-                    it.appVersionCode == BuildConfig.VERSION_CODE &&
-                    it.descriptorSignature == expectedSig
-            }
-    }
-
-    private fun persistUsbCapabilities(
-        context: Context,
-        device: UsbDevice,
-        capabilities: dev.usbdac.DacCapabilities,
-        noteVolume: HardwareVolumeFacts.(dac: String) -> Unit,
-        compatibilityMode: UsbCompatibilityMode,
-        expectedResetGen: Long,
-    ) {
-        synchronized(this) {
-            if (capabilityResetGen != expectedResetGen) return
-            val devKey = deviceKey(device)
-            val sig = usbDescriptorSignature(device)
-            val prefs = context.getSharedPreferences(CAPABILITY_PREFS, Context.MODE_PRIVATE)
-            val existing = prefs.getString("$USB_PCM_CAP_PREFIX$devKey", null)
-                ?.let(PersistedPcmCapabilities::decode)
-            val pcm = PersistedPcmCapabilities.from(
-                capabilities = capabilities,
-                compatibilityMode = compatibilityMode,
-                appVersionCode = BuildConfig.VERSION_CODE,
-                descriptorSignature = sig,
-                existing = existing,
-            )
-            prefs.edit()
-                .putString(
-                    "$USB_DSD_CAP_PREFIX$devKey",
-                    PersistedDsdCapabilities.from(capabilities, compatibilityMode).encode(),
-                )
-                .putString("$USB_PCM_CAP_PREFIX$devKey", pcm.encode())
-                .apply()
-            hardwareVolumeFacts(context).noteVolume(devKey)
-        }
-    }
-
-    /** Records a proven `(rate, sourceBits, negotiatedBits)` only once audio has genuinely advanced. */
-    private fun recordProvenExactPcmLocked(context: Context, transport: UsbdacDirectTransport) {
-        if (transport.isConverted || transport.dsdMode != DsdTransportMode.NONE) return
-        val device = UsbDirectDevices.manager(context)?.let(UsbDirectDevices::audioDevice)
-            ?.takeIf { it.deviceId == transport.usbDeviceId } ?: return
-        val devKey = deviceKey(device)
-        val compat = transport.compatibilityMode
-        val sig = usbDescriptorSignature(device)
-        val prefs = context.getSharedPreferences(CAPABILITY_PREFS, Context.MODE_PRIVATE)
-        val existing = prefs.getString("$USB_PCM_CAP_PREFIX$devKey", null)
-            ?.let(PersistedPcmCapabilities::decode)
-        val updated = PersistedPcmCapabilities.from(
-            capabilities = transport.capabilities,
-            compatibilityMode = compat,
-            appVersionCode = BuildConfig.VERSION_CODE,
-            descriptorSignature = sig,
-            existing = existing,
-        ).withConfirmedExactPcm(
-            rate = transport.sourceRateHz,
-            sourceBits = transport.sourceBits,
-            negotiatedBits = transport.negotiatedRequestBits,
-        )
-        prefs.edit()
-            .putString("$USB_PCM_CAP_PREFIX$devKey", updated.encode())
-            .apply()
-    }
-
-    /** Clears a saved winning depth if a stream using that depth faults mid-playback. */
-    private fun clearPreferredDepthOnFailureLocked(transport: UsbdacDirectTransport) {
-        if (transport.isConverted || transport.dsdMode != DsdTransportMode.NONE) return
-        val context = appContextForApprovals ?: return
-        val device = UsbDirectDevices.manager(context)?.let(UsbDirectDevices::audioDevice)
-            ?.takeIf { it.deviceId == transport.usbDeviceId } ?: return
-        val compat = transport.compatibilityMode
-        val existing = loadPersistedPcmCapabilities(context, device, compat) ?: return
-        val cleared = existing.withoutPreferredWireDepth(
-            rate = transport.sourceRateHz,
-            sourceBits = transport.sourceBits,
-            matchingBits = transport.negotiatedRequestBits,
-        )
-        if (cleared !== existing) {
-            context.getSharedPreferences(CAPABILITY_PREFS, Context.MODE_PRIVATE).edit()
-                .putString("$USB_PCM_CAP_PREFIX${deviceKey(device)}", cleared.encode())
-                .apply()
         }
     }
 
@@ -2121,10 +1954,7 @@ internal object BitPerfectOutput {
             return UsbdacSessionHost.resolveDsdMode(live, dsdBitRate, channels, dsdMode)
         }
         val compat = resolveUsbOptions(context, device).compatibilityMode
-        val persisted = context.getSharedPreferences(CAPABILITY_PREFS, Context.MODE_PRIVATE)
-            .getString("$USB_DSD_CAP_PREFIX${deviceKey(device)}", null)
-            ?.let(PersistedDsdCapabilities::decode)
-            ?.takeIf { it.compatibilityMode == compat }
+        val persisted = capabilities.loadPersistedDsdCapabilities(context, device, compat)
         return UsbdacSessionHost.resolveDsdMode(persisted, dsdBitRate, channels, dsdMode)
     }
 
@@ -2577,7 +2407,7 @@ internal object BitPerfectOutput {
         if (directLost && !more && dacReturn.open) endDacReturnLocked(DacReturnEnd.EXPIRED)
         if (transport is UsbdacDirectTransport && !reason.disconnected) {
             reopen.failedDirectDepth = transport.negotiatedRequestBits
-            clearPreferredDepthOnFailureLocked(transport)
+            capabilities.clearPreferredDepthOnFailureLocked(transport)
         }
         if (reason.kind == FailureKind.ROUTE_CHANGED && (more || !reason.disconnected)) {
             // A DAC that is re-enumerating comes back as an Android output shortly.
@@ -2750,10 +2580,7 @@ internal object BitPerfectOutput {
         if (live != null) {
             return true to UsbdacSessionHost.resolveDsdMode(live, dsdBitRate, channels, options.dsdMode)
         }
-        val persisted = context.getSharedPreferences(CAPABILITY_PREFS, Context.MODE_PRIVATE)
-            .getString("$USB_DSD_CAP_PREFIX${deviceKey(device)}", null)
-            ?.let(PersistedDsdCapabilities::decode)
-            ?.takeIf { it.compatibilityMode == options.compatibilityMode }
+        val persisted = capabilities.loadPersistedDsdCapabilities(context, device, options.compatibilityMode)
         if (persisted != null) {
             return true to UsbdacSessionHost.resolveDsdMode(persisted, dsdBitRate, channels, options.dsdMode)
         }
@@ -2910,8 +2737,8 @@ internal object BitPerfectOutput {
             throw BitPerfectTransportException("no_usb", kind = FailureKind.ROUTE_CHANGED)
         }
         synchronized(this) { openingDirect = DirectClaim(device.deviceId, usbIdsOf(device)) }
-        val devKey = deviceKey(device)
-        val prefs = context.getSharedPreferences(CAPABILITY_PREFS, Context.MODE_PRIVATE)
+        val devKey = capabilities.deviceKey(device)
+        val prefs = context.getSharedPreferences(DacCapabilityStore.CAPABILITY_PREFS, Context.MODE_PRIVATE)
         val id = usbDacId(device)
         val memory = dacMemory(context)
         val options = resolveUsbOptions(context, device)
@@ -2930,17 +2757,17 @@ internal object BitPerfectOutput {
                 return retuned
             }
         }
-        val capGen = capabilityResetGen
+        val capGen = capabilities.capabilityResetGen
         val faultedDepth = reopen.failedDirectDepth.also { reopen.failedDirectDepth = null }
         val preferredDepth = if (!convert && format.dsdBitRate == null) {
-            val savedDepth = loadPersistedPcmCapabilities(context, device, options.compatibilityMode)
+            val savedDepth = capabilities.loadPersistedPcmCapabilities(context, device, options.compatibilityMode)
                 ?.preferredWireDepth(format.sampleRate, format.sourceBits)
             if (retrying) faultedDepth ?: savedDepth else savedDepth
         } else {
             null
         }
         // A level saved by an earlier version counts only up to the starting cap.
-        val legacy = prefs.getFloat("$LEGACY_VOLUME_PREFIX$devKey", -1f)
+        val legacy = prefs.getFloat("${DacCapabilityStore.LEGACY_VOLUME_PREFIX}$devKey", -1f)
             .takeIf { it > 0f && it <= 1f }?.coerceAtMost(DacMemory.START_CAP)
         var asked: VolumeKind? = null
         try {
@@ -2967,7 +2794,7 @@ internal object BitPerfectOutput {
                 preferredDepth = preferredDepth,
                 onVolumeControlLost = {
                     synchronized(this) {
-                        if (capabilityResetGen == capGen) hardwareVolumeFacts(context).noteUnusable(devKey)
+                        if (capabilities.capabilityResetGen == capGen) capabilities.hardwareVolumeFacts(context).noteUnusable(devKey)
                     }
                 },
             ).also { direct ->
@@ -2984,7 +2811,7 @@ internal object BitPerfectOutput {
                     "path=${if (retrying) "retry" else "fresh"} usb=${direct.usbIds}$mfr$prod ${direct.setupLabel}",
                     dacKey = direct.usbIds,
                 ) { UsbdacTelemetry.layoutSummary(described) }
-                persistUsbCapabilities(
+                capabilities.persistUsbCapabilities(
                     context = context,
                     device = device,
                     capabilities = direct.capabilities,
@@ -3003,7 +2830,7 @@ internal object BitPerfectOutput {
                 // An old level moves only to a control that actually took it.
                 if (kind == asked) {
                     memory.adoptOldVolume(id, kind, legacy)
-                    prefs.edit().remove("$LEGACY_VOLUME_PREFIX$devKey").apply()
+                    prefs.edit().remove("${DacCapabilityStore.LEGACY_VOLUME_PREFIX}$devKey").apply()
                 }
                 onDirectDac(id)
             }
@@ -3070,8 +2897,8 @@ internal object BitPerfectOutput {
         failure: UsbFailureClass,
     ): UsbFailureClass {
         if (failure != UsbFailureClass.VOLUME) return failure
-        val facts = hardwareVolumeFacts(context)
-        val key = deviceKey(device)
+        val facts = capabilities.hardwareVolumeFacts(context)
+        val key = capabilities.deviceKey(device)
         val reported = UsbdacSessionHost.cachedCapabilities(device.deviceId)?.hasHardwareVolume == true
         if ((reported || facts.known(key) == HardwareVolume.USABLE) && !reopen.volumeRetried) {
             reopen.volumeRetried = true
@@ -3297,7 +3124,7 @@ internal object BitPerfectOutput {
         if (active !== transport) return
         activeAdvancingGeneration = transport.generation
         if (transport is UsbdacDirectTransport) {
-            recordProvenExactPcmLocked(context, transport)
+            capabilities.recordProvenExactPcmLocked(context, transport)
             if (transport.compatibilityMode == UsbCompatibilityMode.EXTENDED) {
                 standardFailureCountsByDeviceId.remove(transport.usbDeviceId)
                 if (autoExtendedDeviceIds.remove(transport.usbDeviceId)) {
@@ -3532,7 +3359,7 @@ internal object BitPerfectOutput {
             (id == null || !memory.hasSavedCompatibilityMode(id))
         val compatibilityMode = if (learnedExtended) UsbCompatibilityMode.EXTENDED else configuredCompatibility
         val softwareVolumeChosen = id?.let(memory::softwareVolume) == true
-        val rememberedVolume = resolvedDevice?.let { hardwareVolumeFacts(context).known(deviceKey(it)) }
+        val rememberedVolume = resolvedDevice?.let { capabilities.hardwareVolumeFacts(context).known(capabilities.deviceKey(it)) }
         return UsbdacSessionOptions(
             dsdMode = id?.let { memory.dsdMode(it, AppSettings.usbDsdMode.value) } ?: AppSettings.usbDsdMode.value,
             compatibilityMode = compatibilityMode,
@@ -3571,18 +3398,6 @@ internal object BitPerfectOutput {
         UsbDirectDevices.onChanged?.invoke()
     }
 
-    private fun clearAttachedUsbCapabilityCacheLocked(context: Context) {
-        capabilityResetGen++
-        val device = UsbDirectDevices.manager(context)?.let(UsbDirectDevices::audioDevice) ?: return
-        UsbdacSessionHost.forgetCapabilities(device.deviceId)
-        val devKey = deviceKey(device)
-        context.getSharedPreferences(CAPABILITY_PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .remove("$USB_DSD_CAP_PREFIX$devKey")
-            .remove("$USB_PCM_CAP_PREFIX$devKey")
-            .apply()
-    }
-
     @Synchronized
     fun chooseUsbCompatibilityMode(context: Context, mode: UsbCompatibilityMode) {
         val attached = UsbDirectDevices.manager(context)?.let(UsbDirectDevices::audioDevice)
@@ -3596,7 +3411,7 @@ internal object BitPerfectOutput {
         rawDsdSuppressedUntilMs = 0L
         _usbCompatibilityChoice.value = mode
         cachedUsbOptions = resolveUsbOptions(context)
-        if (changed) clearAttachedUsbCapabilityCacheLocked(context)
+        if (changed) capabilities.clearAttachedLocked(context)
         routeMemory.invalidate { it.driver == BitPerfectDriver.USB_DIRECT }
         closeParkedAsync(detachParkedLocked())
         UsbDirectDevices.onChanged?.invoke()
@@ -3797,7 +3612,7 @@ internal object BitPerfectOutput {
         convert: Boolean,
         requestedDsdMode: DsdTransportMode = DsdTransportMode.NONE,
     ): Pair<BitPerfectTransport, DacId?>? {
-        val capGen = capabilityResetGen
+        val capGen = capabilities.capabilityResetGen
         val device = UsbDirectDevices.manager(context)?.let(UsbDirectDevices::audioDevice)
         val (held, policyOk) = synchronized(this) {
             val h = parkedStream ?: return null
@@ -3812,7 +3627,7 @@ internal object BitPerfectOutput {
             val memory = dacMemory(context)
             val compat = resolveUsbOptions(context, device).compatibilityMode
             val preferredDepth = if (!convert && format.dsdBitRate == null) {
-                loadPersistedPcmCapabilities(context, device, compat)
+                capabilities.loadPersistedPcmCapabilities(context, device, compat)
                     ?.preferredWireDepth(format.sampleRate, format.sourceBits)
             } else {
                 null
@@ -3863,7 +3678,7 @@ internal object BitPerfectOutput {
         }
         device?.let { dev ->
             val compat = resolveUsbOptions(context, dev).compatibilityMode
-            persistUsbCapabilities(
+            capabilities.persistUsbCapabilities(
                 context = context,
                 device = dev,
                 capabilities = retuned.capabilities,
@@ -3923,15 +3738,7 @@ internal object BitPerfectOutput {
             val defaultDriver = memory.defaultDriver
             memory.clear()
             defaultDriver?.let(AppSettings::setUsbBitPerfectDriver)
-            val prefs = context.getSharedPreferences(CAPABILITY_PREFS, Context.MODE_PRIVATE)
-            val staleKeys = prefs.all.keys.filter {
-                it.startsWith(LEGACY_VOLUME_PREFIX) ||
-                    it.startsWith(USB_DSD_CAP_PREFIX) ||
-                    it.startsWith(USB_PCM_CAP_PREFIX) ||
-                    it.startsWith(HardwareVolumeFacts.PREFIX)
-            }
-            prefs.edit().apply { staleKeys.forEach(::remove) }.apply()
-            capabilityResetGen++
+            capabilities.clearAllLocked(context)
             routeMemory.clear()
             routeExhausted = false
             leadIn.forgetLeadIn()
