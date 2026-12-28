@@ -412,7 +412,7 @@ internal object BitPerfectOutput {
         } else if (directHandbackCap.isPending && !normalOutputPending(context)) {
             applyDirectHandbackCapIfDue(context)
         }
-        refreshFixedVolumeDevice(context, directDevice)
+        fixedVolume.refreshFixedVolumeDevice(context, directDevice)
         val direct = active as? UsbdacDirectTransport
         val attachment = usbSettings.attachment
         if (directDevice != null && direct != null && direct.usbDeviceId == directDevice.deviceId &&
@@ -421,7 +421,7 @@ internal object BitPerfectOutput {
                 direct.volume != null, usbSettings.softwareVolume, attachment.fixedApproved,
             ) == null
         ) {
-            offerFixedVolumeApproval()
+            fixedVolume.offerFixedVolumeApproval()
         }
         recomputeReady()
     }
@@ -492,7 +492,7 @@ internal object BitPerfectOutput {
         val volumeApprovalNeeded = ctx != null && directDevice != null &&
             hardwareKnownMissing &&
             !wantsSoftwareVolume(ctx, directDevice) &&
-            !isFixedVolumeApproved(ctx, directDevice)
+            !fixedVolume.isFixedVolumeApproved(ctx, directDevice)
         _directUsbBlockReason.value = BlockReasonRules.resolveBlockReason(
             configuredMode = configuredMode,
             dolbyAtmos = false,
@@ -750,42 +750,22 @@ internal object BitPerfectOutput {
         /** Whether it is known if the DAC has a volume control of its own; false until it first opens. */
         val volumeKnown: Boolean,
     )
-    private const val FIXED_VOLUME_PREFS = "rechord_usb_fixed_volume_approvals"
-    private val _fixedVolumeDevice = MutableStateFlow<FixedVolumeDevice?>(null)
-    val fixedVolumeDevice: StateFlow<FixedVolumeDevice?> = _fixedVolumeDevice.asStateFlow()
-    private val _fixedVolumeApprovalRequest = MutableStateFlow<FixedVolumeDevice?>(null)
-    val fixedVolumeApprovalRequest: StateFlow<FixedVolumeDevice?> = _fixedVolumeApprovalRequest.asStateFlow()
-    private var declinedDuringAttachment: String? = null
+    private val fixedVolume = FixedVolumeApproval(
+        lock = this,
+        capabilities = capabilities,
+        choseSoftwareVolume = ::choseSoftwareVolume,
+        onHardwareVolume = { _usbHasHardwareVolume.value = it },
+        onChanged = ::refreshReady,
+    )
 
-    private fun isFixedVolumeApproved(context: Context, device: UsbDevice): Boolean =
-        context.getSharedPreferences(FIXED_VOLUME_PREFS, Context.MODE_PRIVATE)
-            .getBoolean(capabilities.deviceKey(device), false)
-
-    private fun refreshFixedVolumeDevice(context: Context, device: UsbDevice?) {
-        if (device == null) {
-            _fixedVolumeDevice.value = null
-            _fixedVolumeApprovalRequest.value = null
-            _usbHasHardwareVolume.value = false
-            declinedDuringAttachment = null
-            return
-        }
-        val key = capabilities.deviceKey(device)
-        val approved = isFixedVolumeApproved(context, device)
-        val hardwareVolume = capabilities.knownHardwareVolume(context, device)
-        val info = FixedVolumeDevice(
-            key,
-            device.productName?.takeIf(String::isNotBlank) ?: "USB DAC",
-            approved,
-            volumeKnown = hardwareVolume != HardwareVolume.UNKNOWN,
-        )
-        _fixedVolumeDevice.value = info
-        if (approved || _fixedVolumeApprovalRequest.value?.key != key) {
-            _fixedVolumeApprovalRequest.value = null
-        }
-        // Only shown here. What is remembered is written after a real open, in one place.
-        _usbHasHardwareVolume.value = hardwareVolume == HardwareVolume.USABLE &&
-            !choseSoftwareVolume(context, device)
-    }
+    /** See [FixedVolumeApproval]. */
+    val fixedVolumeDevice: StateFlow<FixedVolumeDevice?> get() = fixedVolume.fixedVolumeDevice
+    val fixedVolumeApprovalRequest: StateFlow<FixedVolumeDevice?> get() = fixedVolume.fixedVolumeApprovalRequest
+    fun usbAccessSignature(context: Context): String? = fixedVolume.usbAccessSignature(context)
+    fun approveFixedVolume(context: Context) = fixedVolume.approveFixedVolume(context)
+    fun requestCurrentFixedVolumeApproval(context: Context? = null) = fixedVolume.requestCurrentFixedVolumeApproval(context)
+    fun dismissFixedVolumeApproval() = fixedVolume.dismissFixedVolumeApproval()
+    fun revokeFixedVolume(context: Context) = fixedVolume.revokeFixedVolume(context)
 
     /** The listener turned software volume on for this DAC, although it has a control of its own. */
     private fun choseSoftwareVolume(context: Context, device: UsbDevice): Boolean =
@@ -803,64 +783,6 @@ internal object BitPerfectOutput {
             HardwareVolume.USABLE, HardwareVolume.UNKNOWN -> true
             HardwareVolume.MISSING, HardwareVolume.UNUSABLE -> false
         }
-
-    private fun requestFixedVolumeApproval(context: Context, device: UsbDevice) {
-        refreshFixedVolumeDevice(context, device)
-        offerFixedVolumeApproval()
-    }
-
-    private fun offerFixedVolumeApproval() {
-        val info = _fixedVolumeDevice.value ?: return
-        if (!info.approved && declinedDuringAttachment != info.key) {
-            _fixedVolumeApprovalRequest.value = info
-        }
-    }
-
-    /** Changes whenever the attached DAC, or what Direct USB is allowed to do with it, does. */
-    fun usbAccessSignature(context: Context): String? {
-        val manager = UsbDirectDevices.manager(context) ?: return null
-        val device = UsbDirectDevices.audioDevice(manager) ?: return null
-        return "${device.deviceId}:${manager.hasPermission(device)}:${isFixedVolumeApproved(context, device)}"
-    }
-
-    /** Explicit approval, once per connected DAC, after a warning dialog. */
-    fun approveFixedVolume(context: Context) {
-        val device = UsbDirectDevices.manager(context)?.let(UsbDirectDevices::audioDevice) ?: return
-        val key = capabilities.deviceKey(device)
-        val request = _fixedVolumeApprovalRequest.value
-        if (request != null && request.key != key) return
-        context.getSharedPreferences(FIXED_VOLUME_PREFS, Context.MODE_PRIVATE).edit()
-            .putBoolean(key, true).apply()
-        declinedDuringAttachment = null
-        _fixedVolumeApprovalRequest.value = null
-        refreshReady(context)
-        UsbDirectDevices.onChanged?.invoke()
-    }
-
-    /** Called by Settings or Audio Pipeline to request fixed-volume approval for the attached DAC. */
-    fun requestCurrentFixedVolumeApproval(context: Context? = null) {
-        if (_fixedVolumeDevice.value == null && context != null) {
-            val device = UsbDirectDevices.manager(context)?.let(UsbDirectDevices::audioDevice)
-            if (device != null) synchronized(this) { refreshFixedVolumeDevice(context, device) }
-        }
-        _fixedVolumeDevice.value?.takeIf { !it.approved }?.let {
-            declinedDuringAttachment = null
-            _fixedVolumeApprovalRequest.value = it
-        }
-    }
-
-    fun dismissFixedVolumeApproval() {
-        declinedDuringAttachment = _fixedVolumeApprovalRequest.value?.key
-        _fixedVolumeApprovalRequest.value = null
-    }
-
-    fun revokeFixedVolume(context: Context) {
-        val device = UsbDirectDevices.manager(context)?.let(UsbDirectDevices::audioDevice) ?: return
-        context.getSharedPreferences(FIXED_VOLUME_PREFS, Context.MODE_PRIVATE).edit()
-            .remove(capabilities.deviceKey(device)).apply()
-        refreshReady(context)
-        UsbDirectDevices.onChanged?.invoke()
-    }
 
     /** The DAC's Feature Unit volume while direct USB output is open; null otherwise. */
     private val _hardwareVolume = MutableStateFlow<HardwareVolumeSnapshot?>(null)
@@ -1243,7 +1165,7 @@ internal object BitPerfectOutput {
         val usb = manager?.let(UsbDirectDevices::audioDevice)
         val attachment = if (manager != null && usb != null) {
             RouteMemory.UsbAttachment(
-                usb.deviceId, usb.deviceName, manager.hasPermission(usb), isFixedVolumeApproved(context, usb),
+                usb.deviceId, usb.deviceName, manager.hasPermission(usb), fixedVolume.isFixedVolumeApproved(context, usb),
             )
         } else null
         // A DAC newly attached starts the window in which Android may not yet offer its outputs.
@@ -1382,7 +1304,7 @@ internal object BitPerfectOutput {
     private fun offerBlockedApproval(context: Context, plan: RoutePlan) {
         if (plan.skipped.none { it.reason == SkipReason.VOLUME_APPROVAL_NEEDED }) return
         val device = UsbDirectDevices.manager(context)?.let(UsbDirectDevices::audioDevice) ?: return
-        requestFixedVolumeApproval(context, device)
+        fixedVolume.requestFixedVolumeApproval(context, device)
     }
 
     /** Triggers a debounced USB permission request when Direct USB is skipped for missing permission. */
@@ -1530,7 +1452,7 @@ internal object BitPerfectOutput {
         val device = UsbDirectDevices.manager(context)?.let(UsbDirectDevices::audioDevice) ?: return false
         val blocked = wantsSoftwareVolume(context, device) &&
             !mayUseHardwareVolume(context, device) &&
-            !isFixedVolumeApproved(context, device)
+            !fixedVolume.isFixedVolumeApproved(context, device)
         return blocked &&
             resolveDsdModeForDevice(context, device, dsdBitRate, channels, chosen) != DsdTransportMode.NONE
     }
@@ -1620,7 +1542,7 @@ internal object BitPerfectOutput {
         val volMode = OutputRoutePlanner.volumeMode(
             hardwareAvailable = mayUseHardwareVolume(context, device),
             softwareEnabled = false,
-            fixedApproved = isFixedVolumeApproved(context, device),
+            fixedApproved = fixedVolume.isFixedVolumeApproved(context, device),
         )
         return volMode != null
     }
@@ -2378,7 +2300,7 @@ internal object BitPerfectOutput {
                 channels = format.channels,
                 sourceBits = format.sourceBits,
                 convert = convert,
-                allowFixedVolume = isFixedVolumeApproved(context, device),
+                allowFixedVolume = fixedVolume.isFixedVolumeApproved(context, device),
                 savedLevel = { kind ->
                     asked = kind
                     memory.volume(id, kind) ?: memory.oldDirectVolume(id, legacy)
@@ -2504,7 +2426,7 @@ internal object BitPerfectOutput {
             reopen.volumeRetried = true
             return failure
         }
-        val approved = isFixedVolumeApproved(context, device)
+        val approved = fixedVolume.isFixedVolumeApproved(context, device)
         // A control the DAC itself lists is not remembered as missing, or one bad moment would
         // ask for approval on every later plug-in.
         if (!reported || approved) {
@@ -2513,7 +2435,7 @@ internal object BitPerfectOutput {
         }
         // Approved already: the next claim leaves the DAC at its own level.
         if (approved) return failure
-        synchronized(this) { requestFixedVolumeApproval(context, device) }
+        synchronized(this) { fixedVolume.requestFixedVolumeApproval(context, device) }
         return UsbFailureClass.DENIED
     }
 
@@ -3050,7 +2972,7 @@ internal object BitPerfectOutput {
         rawDsdSuppressedUntilMs = 0L
         _usbSoftwareVolumeChoice.value = enabled
         cachedUsbOptions = resolveUsbOptions(context)
-        refreshFixedVolumeDevice(context, device)
+        fixedVolume.refreshFixedVolumeDevice(context, device)
         routeMemory.invalidate { it.driver == BitPerfectDriver.USB_DIRECT }
         closeParkedAsync(detachParkedLocked())
         UsbDirectDevices.onChanged?.invoke()
